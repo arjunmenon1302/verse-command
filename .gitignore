@@ -1,0 +1,4 @@
+.env
+.verse-cache/
+__pycache__/
+*.pyc

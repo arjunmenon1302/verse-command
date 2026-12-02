@@ -1,0 +1,98 @@
+"""Verse Command: read-only, allowlisted API gateway. Python 3.10+; no dependencies."""
+import os, json, re, urllib.parse, xml.etree.ElementTree as ET
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from provider_cache import ProviderCache
+ROOT=Path(__file__).parent; PUBLIC=ROOT/'public'
+for line in (ROOT/'.env').read_text().splitlines() if (ROOT/'.env').exists() else []:
+    if '=' in line and not line.lstrip().startswith('#'):
+        k,v=line.split('=',1); os.environ.setdefault(k.strip(),v.strip().strip('"\''))
+WIKI='https://api.star-citizen.wiki/api/'; UEX='https://api.uexcorp.uk/2.0/'; RSI='https://api.starcitizen-api.com/v2/'
+CACHE=ProviderCache()
+MINUTE=60
+HOUR=60*MINUTE
+UEX_CATALOGS={'terminals','items','vehicles'}
+
+def fetch(url, **kwargs):
+    return CACHE.fetch(url, **kwargs)
+
+def rss(raw):
+    root=ET.fromstring(raw); out=[]
+    for el in root.iter():
+        if el.tag.split('}')[-1] not in ('item','entry'): continue
+        fields={c.tag.split('}')[-1]:(''.join(c.itertext()).strip() or c.get('href','')) for c in el}
+        out.append({'title':fields.get('title','Untitled'),'url':fields.get('link',''),'date':fields.get('pubDate') or fields.get('published') or fields.get('updated'),'summary':re.sub('<[^>]+>',' ',fields.get('description') or fields.get('summary',''))[:450]})
+    if not out: raise ValueError('No feed entries')
+    return out[:40]
+
+def get(url,params=None,**kwargs):
+    return fetch(url+('?' + urllib.parse.urlencode(sorted(params.items())) if params else ''),**kwargs)
+
+def keyed(base, path, key, header, params=None, ttl=900):
+    token=os.getenv(key,'')
+    if not token: return {'state':'key-required','data':None,'error':f'Set {key} in .env'}
+    return get(base+path,params,headers={header:('Bearer '+token if header=='Authorization' else token)},ttl=ttl)
+
+def api(path,p):
+    q=p.get('q','').strip()[:150]; version=p.get('version','').strip()[:100]; page=max(1,min(1000,int(p.get('page','1'))))
+    params={'page[number]':page,'page[size]':24};
+    if version: params['version']=version
+    if path=='/api/dashboard':
+        jobs={
+            'news':lambda:get(WIKI+'comm-links',{'page[size]':24,'sort':'-created_at'},ttl=15*MINUTE),
+            'dev':lambda:fetch('https://www.developertracker.com/star-citizen/rss',parser=rss,ttl=15*MINUTE),
+            'status':lambda:fetch('https://status.robertsspaceindustries.com/index.json',ttl=90),
+            'version':lambda:get(WIKI+'game-versions/default',ttl=30*MINUTE),
+        }
+        with ThreadPoolExecutor(max_workers=4) as pool: return dict(zip(jobs,pool.map(lambda f:f(),jobs.values())))
+    if path=='/api/search':
+        if len(q)<2: return {'state':'unavailable','error':'Enter at least 2 characters','data':None}
+        params={'filter[query]':q,**({'version':version} if version else {})}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(get,WIKI+'search',params,ttl=HOUR); b=pool.submit(get,'https://starcitizen.tools/api.php',{'action':'query','list':'search','srsearch':q,'srlimit':12,'format':'json'},ttl=HOUR)
+            return {'game':a.result(),'wiki':b.result()}
+    if path=='/api/browse':
+        kind=p.get('kind','vehicles')
+        if kind not in ('vehicles','items','locations','missions','commodities','blueprints','galactapedia','comm-links','game-versions'): raise ValueError('Unsupported resource')
+        if kind in ('comm-links','galactapedia','game-versions'): params.pop('version',None)
+        if q and kind!='game-versions': params['filter[title]' if kind in ('comm-links','galactapedia') else 'filter[query]']=q
+        return get(WIKI+kind,params,ttl=HOUR)
+    if path=='/api/detail':
+        kind=p.get('kind',''); ident=p.get('id','')
+        if kind not in ('vehicles','items','locations','missions','commodities','blueprints','galactapedia','comm-links') or not re.fullmatch(r'[\w.-]{1,150}',ident): raise ValueError('Invalid resource')
+        return get(WIKI+kind+'/'+urllib.parse.quote(ident,safe=''),{'version':version} if version else None,ttl=6*HOUR if version else HOUR)
+    if path=='/api/economy':
+        kind=p.get('kind','commodities')
+        if kind not in ('commodities','commodities_prices','terminals','items','commodities_routes','vehicles','vehicles_purchases_prices','vehicles_rentals_prices'): raise ValueError('Unsupported economy resource')
+        params={}
+        for k in ('id_commodity','id_terminal','id_terminal_origin'):
+            if p.get(k,'').isdigit(): params[k]=p[k].lstrip('0') or '0'
+        return keyed(UEX,kind,'UEX_TOKEN','Authorization',params,6*HOUR if kind in UEX_CATALOGS else 15*MINUTE)
+    if path=='/api/development':
+        kind=p.get('kind','roadmap/starcitizen')
+        kind={'roadmap/release':'roadmap/starcitizen','roadmap/progress':'progress-tracker/deliverables','starmap/star-systems':'starmap/systems'}.get(kind,kind)
+        if kind not in ('roadmap/starcitizen','versions','ships','starmap/systems','progress-tracker/deliverables'): raise ValueError('Unsupported development resource')
+        return keyed(RSI,kind,'SC_API_KEY','x-api-key',ttl=6*HOUR)
+    if path=='/api/health': return {'ok':True,'uexConfigured':bool(os.getenv('UEX_TOKEN')),'rsiConfigured':bool(os.getenv('SC_API_KEY'))}
+    raise ValueError('Unknown API route')
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self,*a,**kw): super().__init__(*a,directory=str(PUBLIC),**kw)
+    def do_GET(self):
+        u=urllib.parse.urlsplit(self.path)
+        if not u.path.startswith('/api/'): return super().do_GET()
+        try:
+            data=api(u.path,dict(urllib.parse.parse_qsl(u.query))); status=200
+        except (ValueError,TypeError) as e: data={'error':str(e)}; status=400
+        except Exception: data={'error':'Internal gateway error'}; status=500
+        body=json.dumps(data,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+    def end_headers(self):
+        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('X-Frame-Options','DENY'); super().end_headers()
+if __name__=='__main__':
+    CACHE.close()
+    CACHE=ProviderCache(Path(os.getenv('VERSE_CACHE_DIR') or ROOT/'.verse-cache')/'providers.sqlite3')
+    port=int(os.getenv('PORT','8080')); host=os.getenv('HOST','127.0.0.1')
+    with ThreadingHTTPServer((host,port),Handler) as server:
+        print(f'VERSE//COMMAND at http://{host}:{server.server_port}',flush=True)
+        server.serve_forever()
