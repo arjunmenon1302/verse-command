@@ -53,3 +53,8 @@ Live upstream end-to-end calls could not be executed in the build sandbox (DNS/n
 
 ## Tests
 `python3 -m unittest -v test_server.py` and `node --check public/app.js`. Run browser smoke checks locally (all navigation, bookmarks, event export, calculator, service-worker install, API failure messages). Tests use fixture responses; no live data asserted.
+
+## Trade Intelligence (v1.1)
+Open Trade intelligence in the navigation. Enter capacity (default 512 SCU), capital, optional purchase terminal substring, report age and trip expenses. The gateway caches UEX commodities_prices_all for 30 minutes and ranks single commodity routes by estimated net profit or ROI; hourly ranking requires a manually supplied common trip duration. Only rows with positive reported SCU and timestamps inside the chosen age window qualify. Unknown inventory is excluded, not assumed unlimited. Market reports are not live inventory reservations. No legality, jurisdiction, travel-distance, version compatibility or route safety filter is implemented yet. Mixed cargo, multi-stop routes, return circuits, price history and ship profiles are deferred. Verify the upstream field meanings and units against a live response before relying on recommendations.
+
+Trade tests: python3 -m unittest -v test_trade_engine.py. Fixtures are synthetic; live API and browser verification remain required.
