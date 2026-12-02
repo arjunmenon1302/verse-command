@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from provider_cache import ProviderCache
+from trade_engine import rank_routes
 ROOT=Path(__file__).parent; PUBLIC=ROOT/'public'
 for line in (ROOT/'.env').read_text().splitlines() if (ROOT/'.env').exists() else []:
     if '=' in line and not line.lstrip().startswith('#'):
@@ -62,6 +63,19 @@ def api(path,p):
         kind=p.get('kind',''); ident=p.get('id','')
         if kind not in ('vehicles','items','locations','missions','commodities','blueprints','galactapedia','comm-links') or not re.fullmatch(r'[\w.-]{1,150}',ident): raise ValueError('Invalid resource')
         return get(WIKI+kind+'/'+urllib.parse.quote(ident,safe=''),{'version':version} if version else None,ttl=6*HOUR if version else HOUR)
+    if path=='/api/trade':
+        capacity=p.get('capacity','512'); budget=p.get('budget','2000000')
+        origin=p.get('origin','').strip()[:100]; objective=p.get('objective','profit')
+        age=int(p.get('age','48')); cost=p.get('cost','0'); minutes=p.get('minutes','0')
+        # Validate inputs before making a provider request.
+        rank_routes([],capacity,budget,origin,objective,age,cost=cost,minutes=minutes)
+        result=keyed(UEX,'commodities_prices_all','UEX_TOKEN','Authorization',ttl=30*MINUTE)
+        payload=result.get('data')
+        rows=payload.get('data') if isinstance(payload,dict) else payload
+        if not isinstance(rows,list):
+            return {'state':result.get('state','unavailable'),'error':result.get('error') or 'Unexpected UEX market response','data':None}
+        ranked=rank_routes(rows,capacity,budget,origin,objective,age,cost=cost,minutes=minutes)
+        return {'state':result['state'],'fetchedAt':result.get('fetchedAt'),'error':result.get('error'),'data':ranked,'marketRecords':len(rows)}
     if path=='/api/economy':
         kind=p.get('kind','commodities')
         if kind not in ('commodities','commodities_prices','terminals','items','commodities_routes','vehicles','vehicles_purchases_prices','vehicles_rentals_prices'): raise ValueError('Unsupported economy resource')
