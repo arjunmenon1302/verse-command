@@ -24,6 +24,16 @@ class GatewayTests(unittest.TestCase):
  def test_browse_params(self):
   with patch('server.get',return_value={}) as g:
    server.api('/api/browse',{'kind':'items','q':'helmet','version':'demo','page':'2'});self.assertEqual(g.call_args.args[1]['filter[query]'],'helmet');self.assertEqual(g.call_args.args[1]['page[number]'],2)
+ def test_organization_search_is_allowlisted_and_cached(self):
+  with patch('server.keyed') as keyed:
+   server.api('/api/organizations',{'q':'Test','page':'2','commitment':'CA','languages':'en','recruiting':'1','refresh':'true','size':'unknown'})
+   self.assertEqual(keyed.call_args.args[1], 'organizations/search')
+   self.assertEqual(keyed.call_args.args[4], {'search':'Test','page':2,'commitment':'CA','languages':'en','recruiting':'1'})
+   self.assertEqual(keyed.call_args.args[5], 6*server.HOUR)
+ def test_trade_route_destination_is_forwarded(self):
+  with patch('server.keyed') as keyed:
+   server.api('/api/economy',{'kind':'commodities_routes','id_terminal_origin':'004','id_terminal_destination':'05'})
+   self.assertEqual(keyed.call_args.args[4], {'id_terminal_origin':'4','id_terminal_destination':'5'})
 
 
 class ProviderCacheTests(unittest.TestCase):
