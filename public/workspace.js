@@ -170,7 +170,7 @@ function shoppingRequirements(recipes, inventory) {
 function normalizeComparisons(rows) {
     const result = new Map();
     for (const row of Array.isArray(rows) ? rows.slice(0, 4) : []) {
-        const id = workspaceRef(row?.id);
+        const id = workspaceRef(row?.id) || workspaceRef(row?.key).split('/')[0];
         const name = workspaceText(row?.name);
         const build = workspaceText(row?.build);
         if (!id || !name || !build || !row.facts || typeof row.facts !== 'object') continue;

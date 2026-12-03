@@ -194,8 +194,9 @@ function tradeShipControls(values, fleet) {
 function tradeShipSummary(ship, includeExternal) {
     if (!ship) return 'Select a saved ship to check its reported cargo grids.';
     const config = tradeGridConfiguration(ship, includeExternal);
+    const count = config.grids.length;
     const facts = [ship.role, config.capacity == null ? 'capacity unreported' : config.capacity + ' SCU',
-        config.grids.length ? config.grids.length + ' reported grids' : 'grid fit unverified'];
+        count ? count + (count === 1 ? ' reported grid' : ' reported grids') : 'grid fit unverified'];
     return facts.filter(Boolean).join(' · ');
 }
 

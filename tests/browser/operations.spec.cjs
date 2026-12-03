@@ -205,7 +205,7 @@ test('reviews backup conflicts, imports legacy data, and includes ship compariso
     await page.addInitScript(({stored, builds})=>{
         if (!localStorage.getItem('vc-operations-v1')) localStorage.setItem('vc-operations-v1',JSON.stringify(stored));
         if (!localStorage.getItem('vc-ship-comparison-v1')) localStorage.setItem('vc-ship-comparison-v1',
-            JSON.stringify([{id:'fixture-titan',name:'Avenger Titan',build:builds[0],facts:{Cargo:'8 SCU'}}]));
+            JSON.stringify([{key:'fixture-titan/' + builds[0],name:'Avenger Titan',build:builds[0],facts:{Cargo:'8 SCU'}}]));
     },{stored, builds});
     await page.goto(origin + '/#operations?tab=session');
     const input = page.locator('[data-work-import]');
