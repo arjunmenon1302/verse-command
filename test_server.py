@@ -6,6 +6,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler
 from unittest.mock import Mock, patch
 
 import server
@@ -161,6 +162,20 @@ class ProviderCacheTests(unittest.TestCase):
                 server.get(self.url, {'a': 1, 'b': 2})
                 self.assertEqual(server.get(self.url, {'b': 2, 'a': 1})['state'], 'cached')
                 upstream.assert_called_once()
+
+    def test_provider_credentials_are_not_forwarded_on_redirect(self):
+        headers = {'Authorization': 'Bearer fixture', 'x-api-key': 'fixture'}
+        with patch('urllib.request.urlopen', return_value=io.BytesIO(b'[]')) as upstream:
+            self.cache.fetch(self.url, headers=headers)
+        request = upstream.call_args.args[0]
+        self.assertEqual(request.get_header('Authorization'), 'Bearer fixture')
+        self.assertEqual(request.get_header('X-api-key'), 'fixture')
+        redirected = HTTPRedirectHandler().redirect_request(
+            request, None, 302, 'Found', {}, 'https://other.example.invalid/data'
+        )
+        self.assertIsNone(redirected.get_header('Authorization'))
+        self.assertIsNone(redirected.get_header('X-api-key'))
+        self.assertIsNotNone(redirected.get_header('User-agent'))
 
     def test_response_size_budget_evicts_old_entries(self):
         with patch('provider_cache.MAX_CACHE_BYTES', 3), patch('provider_cache.time.time', return_value=1000) as clock:

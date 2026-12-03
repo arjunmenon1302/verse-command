@@ -202,8 +202,9 @@ class ProviderCache:
             req = urllib.request.Request(url, headers={
                 'User-Agent': 'VerseCommand/1.0 (personal fan companion)',
                 'Accept': 'application/json, application/rss+xml, application/xml, text/xml, */*',
-                **headers,
             })
+            for name, value in headers.items():
+                req.add_unredirected_header(name, value)
             with urllib.request.urlopen(req, timeout=8) as res:
                 raw = res.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
