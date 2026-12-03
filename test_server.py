@@ -1,14 +1,16 @@
 import io
+import json
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
-from unittest.mock import patch
+from urllib.request import HTTPRedirectHandler
+from unittest.mock import Mock, patch
 
 import server
-from provider_cache import ProviderCache
+from provider_cache import ProviderCache, SharedMarketCache
 class GatewayTests(unittest.TestCase):
  def test_rss(self):
   self.assertEqual(server.rss(b'<rss><channel><item><title>Test</title><link>https://example.com</link></item></channel></rss>')[0]['title'],'Test')
@@ -34,6 +36,39 @@ class GatewayTests(unittest.TestCase):
   with patch('server.keyed') as keyed:
    server.api('/api/economy',{'kind':'commodities_routes','id_terminal_origin':'004','id_terminal_destination':'05'})
    self.assertEqual(keyed.call_args.args[4], {'id_terminal_origin':'4','id_terminal_destination':'5'})
+
+ def test_trade_uses_public_bulk_feed_and_reuses_valid_snapshot(self):
+  timestamp = 2_000_000_000
+  rows = [
+   {'id_commodity':1, 'id_terminal':2, 'terminal_name':'Origin', 'date_added':timestamp,
+    'price_buy':10, 'scu_buy':600},
+   {'id_commodity':1, 'id_terminal':3, 'terminal_name':'Destination', 'date_added':timestamp,
+    'price_sell':20, 'scu_sell':550, 'scu_sell_stock':5000},
+  ]
+  raw = json.dumps({'status':'ok', 'data':rows}).encode()
+  cache = ProviderCache()
+  self.addCleanup(cache.close)
+  with patch.object(server, 'CACHE', cache), patch.dict('os.environ', {'UEX_TOKEN':''}), \
+       patch('provider_cache.time.time', return_value=timestamp) as clock, \
+       patch('urllib.request.urlopen') as upstream:
+   upstream.return_value = io.BytesIO(raw)
+   with self.assertRaises(ValueError):
+    server.api('/api/trade', {'objective':'hour'})
+   upstream.assert_not_called()
+   fresh = server.api('/api/trade', {})
+   self.assertEqual(fresh['state'], 'fresh')
+   self.assertEqual(fresh['data'][0]['quantity'], 512)
+   self.assertEqual(fresh['data'][0]['demand'], 550)
+   self.assertEqual(fresh['marketRecords'], 2)
+   self.assertEqual(upstream.call_args.args[0].full_url, server.UEX + 'commodities_prices_all')
+   self.assertNotIn('Authorization', upstream.call_args.args[0].headers)
+   self.assertEqual(server.api('/api/trade', {'destination':'another terminal'})['data'], [])
+   upstream.assert_called_once()
+   clock.return_value += 31*60
+   upstream.return_value = io.BytesIO(b'{"status":"ok","data":null}')
+   stale = server.api('/api/trade', {})
+   self.assertEqual(stale['state'], 'stale')
+   self.assertEqual(stale['data'], fresh['data'])
 
 
 class ProviderCacheTests(unittest.TestCase):
@@ -128,6 +163,20 @@ class ProviderCacheTests(unittest.TestCase):
                 self.assertEqual(server.get(self.url, {'b': 2, 'a': 1})['state'], 'cached')
                 upstream.assert_called_once()
 
+    def test_provider_credentials_are_not_forwarded_on_redirect(self):
+        headers = {'Authorization': 'Bearer fixture', 'x-api-key': 'fixture'}
+        with patch('urllib.request.urlopen', return_value=io.BytesIO(b'[]')) as upstream:
+            self.cache.fetch(self.url, headers=headers)
+        request = upstream.call_args.args[0]
+        self.assertEqual(request.get_header('Authorization'), 'Bearer fixture')
+        self.assertEqual(request.get_header('X-api-key'), 'fixture')
+        redirected = HTTPRedirectHandler().redirect_request(
+            request, None, 302, 'Found', {}, 'https://other.example.invalid/data'
+        )
+        self.assertIsNone(redirected.get_header('Authorization'))
+        self.assertIsNone(redirected.get_header('X-api-key'))
+        self.assertIsNotNone(redirected.get_header('User-agent'))
+
     def test_response_size_budget_evicts_old_entries(self):
         with patch('provider_cache.MAX_CACHE_BYTES', 3), patch('provider_cache.time.time', return_value=1000) as clock:
             with patch('urllib.request.urlopen', side_effect=lambda *args, **kwargs: io.BytesIO(b'[]')) as upstream:
@@ -137,6 +186,38 @@ class ProviderCacheTests(unittest.TestCase):
                 self.assertEqual(self.cache.fetch(self.url + '/new')['state'], 'cached')
                 self.assertEqual(self.cache.fetch(self.url)['state'], 'fresh')
                 self.assertEqual(upstream.call_count, 3)
+
+    def test_shared_market_freshness_and_retry_across_instances(self):
+        values = {}
+        runtime = Mock()
+        runtime.get.side_effect = values.get
+        runtime.set.side_effect = lambda key, value, options: values.update({key: value})
+        backing = SharedMarketCache(runtime)
+        caches = [ProviderCache(shared_market=backing) for _ in range(3)]
+        for cache in caches:
+            self.addCleanup(cache.close)
+        with patch('provider_cache.time.time', return_value=1000) as clock:
+            with patch('urllib.request.urlopen', return_value=io.BytesIO(b'[{"id":1}]')) as upstream:
+                fresh = caches[0].fetch(self.url, ttl=10, shared=True)
+                self.assertEqual(caches[1].fetch(self.url, ttl=10, shared=True), {**fresh, 'state':'cached'})
+                upstream.assert_called_once()
+            clock.return_value = 1011
+            with patch('urllib.request.urlopen', side_effect=TimeoutError) as upstream:
+                stale = caches[0].fetch(self.url, ttl=10, shared=True)
+                self.assertEqual(stale['state'], 'stale')
+                self.assertEqual(caches[2].fetch(self.url, ttl=10, shared=True), stale)
+                upstream.assert_called_once()
+        self.assertEqual(runtime.set.call_args.args[2], {'ttl':120})
+
+    def test_shared_cache_outage_keeps_local_provider_available(self):
+        runtime = Mock()
+        runtime.get.side_effect = runtime.set.side_effect = TimeoutError
+        self.cache.shared_market = SharedMarketCache(runtime)
+        with patch('urllib.request.urlopen', return_value=io.BytesIO(b'[]')) as upstream:
+            with self.assertLogs('provider_cache', 'WARNING'):
+                self.assertEqual(self.cache.fetch(self.url, shared=True)['state'], 'fresh')
+            self.assertEqual(self.cache.fetch(self.url, shared=True)['state'], 'cached')
+            upstream.assert_called_once()
 
 
 if __name__=='__main__':unittest.main()

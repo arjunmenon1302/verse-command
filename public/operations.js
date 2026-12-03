@@ -360,10 +360,11 @@ function tradeMetric(route, limits) {
     const caps = [route.scu_origin, route.scu_destination].map(value =>
         value == null || value === '' || !Number.isFinite(Number(value)) ? null : workNumber(value)
     );
-    const volume = Math.floor(Math.min(capacity, Math.max(0, budget - fees) / buy, ...caps.filter(cap => cap !== null)));
+    if (caps.some(cap => cap === null)) return null;
+    const volume = Math.floor(Math.min(capacity, Math.max(0, budget - fees) / buy, ...caps));
     const cost = volume * buy;
     const profit = volume * (sell - buy) - fees;
-    return {volume, cost, profit, buy, sell, roi: cost + fees > 0 ? profit / (cost + fees) * 100 : 0, hasLimits: caps.every(cap => cap !== null)};
+    return {volume, cost, profit, buy, sell, roi: cost + fees > 0 ? profit / (cost + fees) * 100 : 0};
 }
 
 function tradeInput(name, label, value, minimum = 0, maximum = 1000000000) {
@@ -381,11 +382,11 @@ function tradeTable(response, values) {
         .sort((a, b) => b.metric.profit - a.metric.profit).slice(0, 30);
     workTradeRows = results;
     if (!response.data) return failure(response);
-    if (!results.length) return '<p class="empty">No route in the returned data fits these inputs and reports.</p>';
+    if (!results.length) return '<p class="empty">No route with both quantity estimates fits these inputs.</p>';
 
     return `<div class="table-wrap"><table><thead><tr><th scope="col">Commodity / route</th><th scope="col">Load</th><th scope="col">Capital</th><th scope="col">Net</th><th scope="col">Distance</th><th scope="col">Report</th><th scope="col">Plan</th></tr></thead><tbody>
         ${results.map(({row, metric}, index) => `<tr><th scope="row"><strong>${esc(row.commodity_name || 'Commodity')}</strong><br>${esc(row.origin_terminal_name || 'Origin')} → ${esc(row.destination_terminal_name || 'Destination')}</th>
-        <td>${fmt(metric.volume)} SCU${metric.hasLimits ? '' : '<br><small>Partial quantity data</small>'}</td>
+        <td>${fmt(metric.volume)} SCU</td>
         <td>${fmt(metric.cost)} aUEC<br><small>${fmt(metric.buy)} / SCU</small></td>
         <td class="${metric.profit < 0 ? 'warn' : 'ok'}">${fmt(metric.profit)} aUEC<br><small>${fmt(metric.roi)}% ROI</small></td>
         <td>${row.distance == null ? '—' : fmt(row.distance) + ' Gm'}</td>
@@ -394,13 +395,13 @@ function tradeTable(response, values) {
 }
 
 function renderTradePlanner() {
-    const values = workTrade?.values || {capacity: 32, budget: 50000, fees: 0};
+    const values = workTrade?.values || {capacity: 512, budget: 50000, fees: 0};
     const terminals = workTradeCatalogs?.terminals || [];
     const commodities = workTradeCatalogs?.commodities || [];
     return title('Trade route planner', 'Rank UEX route reports by estimated net profit within your cargo and cash limits.') +
         `<section class="panel"><h2>Route inputs</h2>
         <div class="actions work-notes">${workAction('trade-catalogs', workTradeCatalogPending ? 'Loading IDs…' : 'Load terminal and commodity IDs')}
-            <a href="#economy">Browse raw economy data</a></div>
+            <a href="#trade">Open Trade Intelligence</a><a href="#economy">Browse raw economy data</a></div>
         ${workTradeCatalogs?.message ? `<p class="muted">${esc(workTradeCatalogs.message)}</p>` : ''}
         <form class="work-form" data-work-form="trade">
             ${tradeSelector('origin', 'Origin terminal ID', values.origin, 'workTerminalIds', terminals)}

@@ -1,18 +1,18 @@
 """Verse Command: read-only, allowlisted API gateway. Python 3.10+; no dependencies."""
-import os, json, re, urllib.parse, xml.etree.ElementTree as ET
-from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+import os, json, logging, re, urllib.parse, xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from provider_cache import ProviderCache
+from trade_engine import rank_routes
 ROOT=Path(__file__).parent; PUBLIC=ROOT/'public'
-for line in (ROOT/'.env').read_text().splitlines() if (ROOT/'.env').exists() else []:
-    if '=' in line and not line.lstrip().startswith('#'):
-        k,v=line.split('=',1); os.environ.setdefault(k.strip(),v.strip().strip('"\''))
 WIKI='https://api.star-citizen.wiki/api/'; UEX='https://api.uexcorp.uk/2.0/'; RSI='https://api.starcitizen-api.com/v2/'
-CACHE=ProviderCache()
 MINUTE=60
 HOUR=60*MINUTE
 UEX_CATALOGS={'terminals','items','vehicles'}
+LOG = logging.getLogger(__name__)
+
+CACHE = ProviderCache()
 
 def fetch(url, **kwargs):
     return CACHE.fetch(url, **kwargs)
@@ -33,6 +33,14 @@ def keyed(base, path, key, header, params=None, ttl=900):
     token=os.getenv(key,'')
     if not token: return {'state':'key-required','data':None,'error':f'Set {key} in .env'}
     return get(base+path,params,headers={header:('Bearer '+token if header=='Authorization' else token)},ttl=ttl)
+
+def parse_market(raw):
+    payload = json.loads(raw)
+    if isinstance(payload, dict) and payload.get('status') == 'requests_limit_reached':
+        return payload  # Let ProviderCache handle the provider cooldown.
+    if not isinstance(payload, dict) or payload.get('status') != 'ok' or not isinstance(payload.get('data'), list):
+        raise ValueError('Unexpected UEX market response')
+    return payload['data']
 
 def api(path,p):
     q=p.get('q','').strip()[:150]; version=p.get('version','').strip()[:100]; page=max(1,min(1000,int(p.get('page','1'))))
@@ -62,6 +70,19 @@ def api(path,p):
         kind=p.get('kind',''); ident=p.get('id','')
         if kind not in ('vehicles','items','locations','missions','commodities','blueprints','galactapedia','comm-links') or not re.fullmatch(r'[\w.-]{1,150}',ident): raise ValueError('Invalid resource')
         return get(WIKI+kind+'/'+urllib.parse.quote(ident,safe=''),{'version':version} if version else None,ttl=6*HOUR if version else HOUR)
+    if path=='/api/trade':
+        options = {
+            'capacity': p.get('capacity', '512'), 'budget': p.get('budget', '2000000'),
+            'origin': p.get('origin', '').strip()[:100], 'destination': p.get('destination', '').strip()[:100],
+            'objective': p.get('objective', 'profit'), 'max_age': int(p.get('age', '48')),
+            'cost': p.get('cost', '0'), 'minutes': p.get('minutes', '0'),
+        }
+        rank_routes([], **options)  # Reject invalid inputs before making a provider request.
+        result = get(UEX + 'commodities_prices_all', ttl=30*MINUTE, parser=parse_market, shared=True)
+        rows = result.get('data')
+        if rows is None:
+            return result
+        return {**result, 'data': rank_routes(rows, **options), 'marketRecords': len(rows)}
     if path=='/api/economy':
         kind=p.get('kind','commodities')
         if kind not in ('commodities','commodities_prices','terminals','items','commodities_routes','vehicles','vehicles_purchases_prices','vehicles_rentals_prices'): raise ValueError('Unsupported economy resource')
@@ -88,21 +109,47 @@ def api(path,p):
     if path=='/api/health': return {'ok':True,'uexConfigured':bool(os.getenv('UEX_TOKEN')),'rsiConfigured':bool(os.getenv('SC_API_KEY'))}
     raise ValueError('Unknown API route')
 
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self,*a,**kw): super().__init__(*a,directory=str(PUBLIC),**kw)
+class ApiHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        u=urllib.parse.urlsplit(self.path)
-        if not u.path.startswith('/api/'): return super().do_GET()
+        url = urllib.parse.urlsplit(self.path)
         try:
-            data=api(u.path,dict(urllib.parse.parse_qsl(u.query))); status=200
-        except (ValueError,TypeError) as e: data={'error':str(e)}; status=400
-        except Exception: data={'error':'Internal gateway error'}; status=500
-        body=json.dumps(data,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+            data = api(url.path, dict(urllib.parse.parse_qsl(url.query)))
+            status = 200
+        except (ValueError, TypeError) as error:
+            data = {'error': str(error)}
+            status = 400
+        except Exception:
+            LOG.error('Unexpected gateway failure on %s', url.path)
+            data = {'error': 'Internal gateway error'}
+            status = 500
+        body = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def end_headers(self):
         self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('X-Frame-Options','DENY'); super().end_headers()
+
+class Handler(SimpleHTTPRequestHandler, ApiHandler):
+    def __init__(self,*a,**kw): super().__init__(*a,directory=str(PUBLIC),**kw)
+
+    def do_GET(self):
+        if urllib.parse.urlsplit(self.path).path.startswith('/api/'):
+            return ApiHandler.do_GET(self)
+        return super().do_GET()
+
 if __name__=='__main__':
+    env_file = ROOT / '.env'
+    if env_file.is_file():
+        for line in env_file.read_text().splitlines():
+            if '=' in line and not line.lstrip().startswith('#'):
+                key, value = line.split('=', 1)
+                os.environ.setdefault(key.strip(), value.strip().strip('"\''))
     CACHE.close()
-    CACHE=ProviderCache(Path(os.getenv('VERSE_CACHE_DIR') or ROOT/'.verse-cache')/'providers.sqlite3')
+    CACHE = ProviderCache(Path(os.getenv('VERSE_CACHE_DIR') or ROOT/'.verse-cache')/'providers.sqlite3')
     port=int(os.getenv('PORT','8080')); host=os.getenv('HOST','127.0.0.1')
     with ThreadingHTTPServer((host,port),Handler) as server:
         print(f'VERSE//COMMAND at http://{host}:{server.server_port}',flush=True)
