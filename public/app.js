@@ -63,36 +63,41 @@ function guideRecord(g){return {key:'guide:'+g[0],title:g[2],category:g[1],summa
 const tradeDefaults={capacity:'512',budget:'2000000',origin:'',destination:'',objective:'profit',age:'48',cost:'0',minutes:'0'};
 
 function tradeForm(prefs){
+    const terminals = workTradeCatalogs?.terminals || [];
     return title('Trade intelligence','Compare published UEX prices and forecast sell demand.')+
         `<form id="tradeForm" class="panel work-form">
             <label class="field">Cargo capacity (SCU)<input name="capacity" type="number" min="1" max="100000" required value="${esc(prefs.capacity)}"></label>
             <label class="field">Available capital (aUEC)<input name="budget" type="number" min="1" max="1000000000000" required value="${esc(prefs.budget)}"></label>
-            <label class="field">Buy terminal contains<input name="origin" maxlength="100" value="${esc(prefs.origin)}" placeholder="Any terminal"></label>
-            <label class="field">Sell terminal contains<input name="destination" maxlength="100" value="${esc(prefs.destination)}" placeholder="Any terminal"></label>
+            ${tradeSelector('origin', 'Buy terminal', prefs.origin, 'bulkTradeOrigins', terminals, 'Name, partial name, or terminal ID')}
+            ${tradeSelector('destination', 'Sell terminal', prefs.destination, 'bulkTradeDestinations', terminals, 'Name, partial name, or terminal ID')}
+            ${tradeShipControls(prefs, workData().fleet)}
             <label class="field">Rank by<select name="objective">${[['profit','Net profit'],['roi','ROI'],['hour','Profit per hour']].map(([key,label])=>`<option value="${key}" ${prefs.objective===key?'selected':''}>${label}</option>`).join('')}</select></label>
             <label class="field">Maximum report age<select name="age">${[6,12,24,48,72,168].map(age=>`<option value="${age}" ${Number(prefs.age)===age?'selected':''}>${age} hours</option>`).join('')}</select></label>
             <label class="field">Estimated trip costs (aUEC)<input name="cost" type="number" min="0" max="1000000000000" step="0.01" value="${esc(prefs.cost)}"></label>
             <label class="field">Estimated trip minutes<input name="minutes" type="number" min="0" step="1" value="${esc(prefs.minutes)}"></label>
-            <div class="work-wide actions"><button class="primary">Find trades</button><a href="#operations?tab=trade">Open route planner</a></div>
+            <div class="work-wide actions"><button class="primary">Find trades</button><button type="button" data-work-action="trade-catalogs">Load terminals</button><a href="#operations?tab=trade">Open route planner</a></div><p class="work-wide muted" id="tradeCatalogMessage">${esc(workTradeCatalogs?.message)}</p>
         </form>`;
 }
 
 function tradeResults(response,prefs){
+    workBulkTradeRows=[];
     if(!Array.isArray(response.data))return failure(response);
     const now=Date.now()/1000;
     const cutoff=now-Number(prefs.age)*3600;
     const records=response.data.filter(record=>record.reportedAt>=cutoff&&record.reportedAt<=now+60);
+    workBulkTradeRows=records.map(record=>({...record,source:'UEX bulk market report',state:response.state,fees:workNumber(prefs.cost),tripMinutes:workspaceEstimate(prefs.minutes)}));
+    workBulkTradeValues=prefs;
     const status=`<div class="filters">${state(response)}${response.error?`<span class="muted">${esc(response.error)}</span>`:''}</div>`;
     if(!records.length)return status+'<div class="empty">No profitable routes match these inputs and the report age limit.</div>';
 
-    const headings=['Commodity and terminals','Cargo and pricing','Net profit','ROI','aUEC/hr','Oldest report'];
+    const headings=['Commodity and terminals','Cargo and pricing','Net profit','ROI','aUEC/hr','Oldest report','Plan'];
     return status+`<p class="muted">Evaluated ${fmt(response.marketRecords)} market reports. Confirm stock, demand and route conditions in game. Hourly estimates use the same entered trip time for each route.</p>
         <div class="panel table-wrap"><table>
             <thead><tr>${headings.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
-            <tbody>${records.map(record=>`<tr>
+            <tbody>${records.map((record,index)=>`<tr>
                 <th scope="row">${esc(record.commodity)}<br><small>Buy at ${esc(record.origin)}<br>Sell at ${esc(record.destination)}</small></th>
-                <td>${fmt(record.quantity)} SCU<br><small>Buy ${fmt(record.buy)} · Sell ${fmt(record.sell)} aUEC / SCU<br>Goods cost ${fmt(record.investment)} aUEC</small></td>
-                <td>${fmt(record.profit)} aUEC</td><td>${fmt(record.roi)}%</td><td>${fmt(record.hourly)}</td><td>${esc(date(record.reportedAt))}</td>
+                <td>${fmt(record.quantity)} SCU<br><small>Buy ${fmt(record.buy)} · Sell ${fmt(record.sell)} aUEC / SCU<br>${esc(cargoFitText(record))}<br>Goods cost ${fmt(record.investment)} aUEC</small></td>
+                <td>${fmt(record.profit)} aUEC</td><td>${fmt(record.roi)}%</td><td>${fmt(record.hourly)}</td><td>${esc(date(record.reportedAt))}</td><td>${workAction('plan-bulk-trade','Use route','',index)}</td>
             </tr>`).join('')}</tbody>
         </table></div>`;
 }
@@ -116,7 +121,20 @@ if(route==='knowledge'){html=title('Field manual','Practical, patch-agnostic gui
 if(route==='trade'){
     const prefs={...tradeDefaults,...read('vc-trade',{})};
     c.innerHTML=tradeForm(prefs)+'<div id="tradeResults" aria-busy="true"><div class="empty loading">Ranking UEX market data…</div></div>';
-    const response=await api('trade',prefs);
+    const {fleetId, includeExternal, ...query}=prefs;
+    const config=tradeShipConfiguration(prefs);
+    if(config.capacity===0){
+        $('tradeResults').textContent='No eligible internal cargo grids. Include external grids or choose another ship.';
+        $('tradeResults').removeAttribute('aria-busy');
+        return;
+    }
+    if(config.capacity!=null)query.capacity=String(Math.min(Number(query.capacity),config.capacity));
+    if(config.grids.length)query.cargoGrids=config.grids.map(grid=>grid.capacity+':'+(grid.maxBox==null?'?':Math.floor(grid.maxBox))).join(',');
+    for(const terminal of ['origin','destination']){
+        const id=resolveTradeOption(query[terminal],workTradeCatalogs?.terminals);
+        if(id){query[terminal]='';query[terminal+'Id']=id}
+    }
+    const response=await api('trade',query);
     if(t===token){
         $('tradeResults').innerHTML=tradeResults(response,prefs);
         $('tradeResults').removeAttribute('aria-busy');

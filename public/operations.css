@@ -64,3 +64,24 @@
     .work-tabs a { padding: 7px 8px; font-size: 13px; }
     #detail { padding: 15px; }
 }
+.waypoint-row {
+    display: grid;
+    grid-template-columns: minmax(140px, 2fr) repeat(2, minmax(95px, 1fr)) minmax(105px, auto) auto;
+    gap: 8px 12px;
+    align-items: center;
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin: 8px 0;
+}
+.waypoint-row .field, .waypoint-row input { min-width: 0; }
+[data-work-form="merge"] pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 850px) {
+    .waypoint-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .waypoint-row > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 420px) {
+    .waypoint-row { padding: 7px; gap: 6px; }
+    .waypoint-row button { white-space: normal; }
+}

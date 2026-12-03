@@ -2,3 +2,4 @@
 .env.*
 .verse-cache/
 __pycache__/
+tests/

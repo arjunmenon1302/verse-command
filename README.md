@@ -26,13 +26,13 @@ The Git-connected Vercel project serves `public/` as static assets and routes `/
 
 ## Operations workspace
 
-- **Session planner:** Activity checklists, crew assignments, and waypoints with optional per-leg time and fuel estimates. Save plans offline and download a Markdown brief.
-- **Fleet and game records:** Seed a fleet entry with installed equipment, inspect cargo grids, check a selected item's reported size and type against ship slots, and turn buy or rental reports into shopping stops. Compare up to four ship or build snapshots and filter the comparison to differences.
-- **Travel and economy:** Search the curated destination atlas and open additional Wiki locations in the database. Rank UEX routes against capacity, capital, fees, and reported quantities, then turn a result into a hauling plan.
-- **Industry and reputation:** Track refinery and other work orders, calculate crew shares, choose blueprint ingredients, and aggregate a shopping list against personal inventory. Seed reputation targets from extracted faction ladders and record contract credits manually.
+- **Session planner:** Activity checklists, crew assignments, and waypoints with optional per-leg time and fuel estimates. Mark refuel stops to reset the fuel budget after arrival. Save plans offline and download a Markdown brief with trade report provenance and budget warnings.
+- **Fleet and game records:** Capture a build-specific fleet snapshot with cargo grids, editable slots, installed equipment, and reported offers. Track planned equipment separately and check a selected item’s reported fit. Compare up to four ship or build snapshots and filter the comparison to differences.
+- **Travel and economy:** Append an atlas destination to an existing plan or start a new one. Both UEX ranking views can create a hauling plan with exact terminal IDs, the selected ship, and available report dates and builds.
+- **Industry and reputation:** Track refinery and other work orders, calculate crew shares, choose blueprint ingredients, and aggregate a shopping list against personal inventory. Crafting retains material IDs, units, and minimum quality. Unknown or insufficient-quality stock cannot satisfy a known quality minimum. Unresolved requirements flag the shopping list as incomplete. Seed reputation goals from extracted prerequisites and faction ladders and record each manual credit.
 - **Community and reference:** Search public organizations via the cached unofficial RSI API, and use the searchable in-app field reference for common flight, control, and troubleshooting tasks.
 
-Workspace data is stored on the current browser origin. Export and merge workspace JSON from **Operations → Session planner** to move data between devices. The browser keeps saved plans and workspace tools usable offline. Live data views need a prior cached response when offline. Route reports, slot matches, and contract records are planning references. Confirm prices, stock, equipment fit, and actual mission availability in the game.
+Workspace data is stored on the current browser origin. Export and merge workspace JSON from **Operations → Session planner** to move data between devices. Version 2 includes comparison snapshots and accepts version 1 exports. Review same-ID conflicts and inventory changes before applying them. When the combined comparison list is larger than four, choose the snapshots to keep. The browser keeps saved plans and workspace tools usable offline. Live data views need a prior cached response when offline. Route reports, slot matches, and contract records are planning references. Confirm prices, stock, equipment fit, and actual mission availability in the game.
 
 ## Architecture
 Browser -> same-origin allowlisted Python gateway -> upstream sources. The gateway uses Python's built-in SQLite to cache provider responses across restarts. The browser service worker keeps recent successful responses for offline use. Data source labels show fetch status and the time the provider data was last fetched. The frontend uses escaped text rendering and validated HTTP(S) links.
@@ -56,9 +56,9 @@ On Vercel, SQLite runs in memory. Vercel Runtime Cache shares the public bulk ma
 
 ## Trade Intelligence
 
-Open **Trade intelligence** to rank single-commodity routes. Set cargo capacity (512 SCU by default), capital, optional buy and sell terminal filters, maximum report age, trip costs, and optional trip minutes. Inputs are saved on this device. Results name both terminals and show whole-SCU cargo, per-SCU prices, net profit, ROI, and hourly profit when trip minutes are supplied.
+Open **Trade intelligence** to rank single-commodity routes. Set cargo capacity (512 SCU by default), capital, optional buy and sell terminal filters, maximum report age, trip costs, and optional trip minutes. Inputs are saved on this device. A saved fleet ship can supply capacity and cargo configuration, with external grids available by opt-in. Results name both terminals and show whole-SCU cargo, per-SCU prices, net profit, ROI, and hourly profit when trip minutes are supplied.
 
-UEX prices are in aUEC per SCU. The quantity cap uses reported purchase stock (`scu_buy`) and forecast sell demand (`scu_sell`). Rows need both a positive quantity and a report timestamp inside the age window. Results use the older of the two report timestamps. Confirm in-game availability and cargo fit before buying. There is no travel-time feed, route-risk or legality filter, version matching, named ship profiles, mixed cargo, linked return or multi-stop routes, historical trends, daily recommendations, or earnings log yet.
+UEX prices are in aUEC per SCU. The quantity cap uses reported purchase stock (`scu_buy`) and forecast sell demand (`scu_sell`). Rows need both a positive quantity and a report timestamp inside the age window. Results use the older of the two report timestamps. Where UEX reports box sizes, ranking uses a single compatible box size per recommendation and counts whole boxes that fit the selected grids’ reported capacity and maximum box size. Partial and missing grid or terminal data are labeled. The estimate does not model 3D loading, ship access, or mixed box packing. Confirm in-game availability and cargo fit before buying. Travel times and fuel remain pilot-entered. Route-risk and legality filters, linked return routes, market history, and trade earnings tracking are outside this release.
 
 ## Data sources and limitations
 - https://api.star-citizen.wiki/developers — public game/Comm-Link API. Credit required; noncommercial use under RSI fandom rules.
@@ -73,4 +73,15 @@ The public UEX bulk response has been checked against the live endpoint. Authent
 
 ## Tests
 
-Run `python3 -m unittest discover -v` and `node --check` on each JavaScript file in `public/`. Browser smoke checks cover navigation, route ranking, catalog records, workspace export and import, and offline reload. Unit tests use fixtures.
+Run `python3 -m unittest discover -v` and `node --check` on each JavaScript file in `public/`. The Operations workflow also runs these browser checks:
+
+```sh
+cd tests/browser
+npm ci
+npx playwright install chromium
+npm test
+```
+
+The browser suite verifies the Titan-to-hauling workflow, a downloaded Markdown brief, offline reload, v1 workspace imports, cargo configuration handoffs, and provider fields using isolated fixtures. Separately smoke-test live provider responses on the deployed app.
+
+`python3 tests/live_smoke.py https://verse-command-tau.vercel.app --require-keyed` checks the live Production gateway, pinned ship builds, cargo-grid ranking, cache reuse, and the configured UEX and RSI routes.
