@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -19,6 +20,8 @@ MAX_CACHE_BYTES = 128 * 1024 * 1024
 MAX_ENTRIES = 300
 FAILURE_RETRY_SECONDS = 120
 RATE_LIMIT_RETRY_SECONDS = 900
+SHARED_RETENTION_SECONDS = 7 * 24 * 60 * 60
+MAX_SHARED_BYTES = 1_900_000
 LOG = logging.getLogger(__name__)
 
 SCHEMA = """
@@ -52,10 +55,37 @@ def rate_limit_retry_at(value, now):
     return now + RATE_LIMIT_RETRY_SECONDS
 
 
+class SharedMarketCache:
+    """Store the public snapshot and its retry window in Vercel Runtime Cache."""
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+
+    def read(self, key):
+        snapshot = self.runtime.get(key)
+        retry = self.runtime.get(key + ':retry')
+        old = None
+        if snapshot is not None:
+            fetched_at, body = snapshot
+            if math.isfinite(fetched_at) and isinstance(json.loads(body), list):
+                old = (fetched_at, body.encode(), 0, None)
+        return old, retry if retry is not None else (0, None)
+
+    def save(self, key, fetched_at, body, retry_at, error):
+        if error is not None:
+            ttl = min(SHARED_RETENTION_SECONDS, max(1, math.ceil(retry_at - time.time())))
+            self.runtime.set(key + ':retry', [retry_at, error], {'ttl': ttl})
+        elif body is not None:
+            entry = [fetched_at, body.decode()]
+            if len(json.dumps(entry).encode()) <= MAX_SHARED_BYTES:
+                self.runtime.set(key, entry, {'ttl': SHARED_RETENTION_SECONDS})
+
+
 class ProviderCache:
-    def __init__(self, path=None):
+    def __init__(self, path=None, shared_market=None):
         self.lock = threading.Lock()
         self.inflight = {}
+        self.shared_market = shared_market
         self.db = None
         if path is not None:
             try:
@@ -86,7 +116,7 @@ class ProviderCache:
         self.db.close()
         self.db = self.open_database(':memory:')
 
-    def fetch(self, url, headers=None, ttl=300, parser=json.loads):
+    def fetch(self, url, headers=None, ttl=300, parser=json.loads, shared=False):
         headers = headers or {}
         identity = sorted((name.lower(), value) for name, value in headers.items())
         key = fingerprint(url, identity)
@@ -117,7 +147,12 @@ class ProviderCache:
             return pending.result()
 
         try:
-            result = self.fetch_upstream(url, headers, parser, key, scope, old)
+            backing = self.shared_market if shared else None
+            result = None
+            if backing:
+                old, result = self.lookup_shared(backing, key, ttl, old)
+            if result is None:
+                result = self.fetch_upstream(url, headers, parser, key, scope, old, backing)
             pending.set_result(result)
             return result
         except BaseException as exc:
@@ -126,6 +161,25 @@ class ProviderCache:
         finally:
             with self.lock:
                 del self.inflight[key]
+
+    def lookup_shared(self, backing, key, ttl, old):
+        try:
+            snapshot, (retry_at, error) = backing.read(key)
+            if snapshot and (not old or old[0] is None or snapshot[0] > old[0]):
+                old = snapshot
+            now = time.time()
+            if old and old[1] is not None and now - old[0] < ttl:
+                data = json.loads(old[1])
+                self.store(key, old[0], old[1])
+                return old, {'state': 'cached', 'fetchedAt': old[0], 'data': data}
+            if retry_at > now:
+                result = self.failure(old, error)
+                fetched_at, body = old[:2] if old else (None, None)
+                self.store(key, fetched_at, body, retry_at, error)
+                return old, result
+        except Exception:
+            LOG.warning('Shared market cache read failed.')
+        return old, None
 
     def lookup(self, key, scope):
         old = self.db.execute(
@@ -142,7 +196,7 @@ class ProviderCache:
             return {'state': 'stale', 'fetchedAt': old[0], 'data': json.loads(old[1]), 'error': error}
         return {'state': 'unavailable', 'error': error, 'data': None}
 
-    def fetch_upstream(self, url, headers, parser, key, scope, old):
+    def fetch_upstream(self, url, headers, parser, key, scope, old, backing):
         cooldown = None
         try:
             req = urllib.request.Request(url, headers={
@@ -174,12 +228,22 @@ class ProviderCache:
             error = 'Provider rate limit' if cooldown else type(exc).__name__
         else:
             self.store(key, now, body)
+            self.store_shared(backing, key, now, body)
             return {'state': 'fresh', 'fetchedAt': now, 'data': value}
 
         fetched_at, body = old[:2] if old else (None, None)
         retry_at = cooldown if cooldown is not None else now + FAILURE_RETRY_SECONDS
         self.store(key, fetched_at, body, retry_at, error, (scope, cooldown) if cooldown else None)
+        self.store_shared(backing, key, fetched_at, body, retry_at, error)
         return self.failure(old, error)
+
+    @staticmethod
+    def store_shared(backing, key, fetched_at, body, retry_at=0, error=None):
+        if backing:
+            try:
+                backing.save(key, fetched_at, body, retry_at, error)
+            except Exception:
+                LOG.warning('Shared market cache write failed.')
 
     def store(self, key, fetched_at, body, retry_at=0, error=None, cooldown=None):
         entry = key, fetched_at, body, retry_at, error

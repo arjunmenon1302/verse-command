@@ -32,3 +32,18 @@ class TradeTests(unittest.TestCase):
     def test_hourly(self):
         rows=[market(1,price_buy=100,scu_buy=600),market(2,price_sell=150,scu_sell=700)]
         self.assertEqual(rank_routes(rows,512,100000,objective='hour',minutes=30,now=NOW)[0]['hourly'],51200)
+    def test_filters_terminal_names_and_out_of_stock_reports(self):
+        rows = [
+            market('Shubin', price_buy=100, scu_buy=100, status_buy=1),
+            market('Shubin East', price_buy=110, scu_buy=100, status_buy=2),
+            market('New Babbage', price_sell=150, scu_sell=70),
+            market('Lorville', price_sell=200, scu_sell=100),
+        ]
+        routes = rank_routes(rows, 512, 100000, origin=' SHUBIN ', destination='babbage', now=NOW)
+        self.assertEqual([(row['origin'], row['destination'], row['quantity']) for row in routes],
+                         [('Shubin East', 'New Babbage', 70)])
+    def test_future_report_and_stock_without_demand_do_not_qualify(self):
+        rows = [market(1, price_buy=100, scu_buy=600), market(2, price_sell=150, scu_sell_stock=700)]
+        self.assertEqual(rank_routes(rows, 512, 100000, now=NOW), [])
+        rows[1].update(scu_sell=700, date_modified=NOW+60)
+        self.assertEqual(rank_routes(rows, 512, 100000, now=NOW), [])
