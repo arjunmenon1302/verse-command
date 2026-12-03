@@ -66,7 +66,7 @@ def api(path,p):
         kind=p.get('kind','commodities')
         if kind not in ('commodities','commodities_prices','terminals','items','commodities_routes','vehicles','vehicles_purchases_prices','vehicles_rentals_prices'): raise ValueError('Unsupported economy resource')
         params={}
-        for k in ('id_commodity','id_terminal','id_terminal_origin'):
+        for k in ('id_commodity','id_terminal','id_terminal_origin','id_terminal_destination'):
             if p.get(k,'').isdigit(): params[k]=p[k].lstrip('0') or '0'
         return keyed(UEX,kind,'UEX_TOKEN','Authorization',params,6*HOUR if kind in UEX_CATALOGS else 15*MINUTE)
     if path=='/api/development':
@@ -74,6 +74,17 @@ def api(path,p):
         kind={'roadmap/release':'roadmap/starcitizen','roadmap/progress':'progress-tracker/deliverables','starmap/star-systems':'starmap/systems'}.get(kind,kind)
         if kind not in ('roadmap/starcitizen','versions','ships','starmap/systems','progress-tracker/deliverables'): raise ValueError('Unsupported development resource')
         return keyed(RSI,kind,'SC_API_KEY','x-api-key',ttl=6*HOUR)
+    if path=='/api/organizations':
+        params={'page':page}
+        if q: params['search']=q
+        for key, options in (
+            ('commitment', ('CA','RE','HA')), ('recruiting', ('0','1')),
+            ('size', ('small','medium','large')),
+        ):
+            if p.get(key) in options: params[key]=p[key]
+        language=p.get('languages','')
+        if re.fullmatch(r'[a-z]{2}',language): params['languages']=language
+        return keyed(RSI,'organizations/search','SC_API_KEY','x-api-key',params,6*HOUR)
     if path=='/api/health': return {'ok':True,'uexConfigured':bool(os.getenv('UEX_TOKEN')),'rsiConfigured':bool(os.getenv('SC_API_KEY'))}
     raise ValueError('Unknown API route')
 

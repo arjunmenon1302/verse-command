@@ -23,6 +23,16 @@ Open http://localhost:8080. No keys needed for Wiki, status, dev feed or local u
 - Tools: cargo profit, target-income time estimate, UTC converter, personal checklist, notes and bookmarks; JSON export. Calculator defaults are examples, not live market prices.
 - PWA: app-shell cache, bounded last-successful API cache with stale annotation, localStorage. No cross-device sync, account login, notifications or direct game integration.
 
+## Operations workspace
+
+- **Session planner:** Activity checklists, crew assignments, and waypoints with optional per-leg time and fuel estimates. Save plans offline and download a Markdown brief.
+- **Fleet and game records:** Seed a fleet entry with installed equipment, inspect cargo grids, check a selected item's reported size and type against ship slots, and turn buy or rental reports into shopping stops. Compare up to four ship or build snapshots and filter the comparison to differences.
+- **Travel and economy:** Search the curated destination atlas and open additional Wiki locations in the database. Rank UEX routes against capacity, capital, fees, and reported quantities, then turn a result into a hauling plan.
+- **Industry and reputation:** Track refinery and other work orders, calculate crew shares, choose blueprint ingredients, and aggregate a shopping list against personal inventory. Seed reputation targets from extracted faction ladders and record contract credits manually.
+- **Community and reference:** Search public organizations via the cached unofficial RSI API, and use the searchable in-app field reference for common flight, control, and troubleshooting tasks.
+
+Workspace data is stored on the current browser origin. Export and merge workspace JSON from **Operations → Session planner** to move data between devices. The browser keeps saved plans and workspace tools usable offline. Live data views need a prior cached response when offline. Route reports, slot matches, and contract records are planning references. Confirm prices, stock, equipment fit, and actual mission availability in the game.
+
 ## Architecture
 Browser -> same-origin allowlisted Python gateway -> upstream sources. The gateway uses Python's built-in SQLite to cache provider responses across restarts. The browser service worker keeps recent successful responses for offline use. Data source labels show fetch status and the time the provider data was last fetched. The frontend uses escaped text rendering and validated HTTP(S) links.
 
@@ -52,4 +62,4 @@ The default cache directory is `.verse-cache/`. Set `VERSE_CACHE_DIR` to use ano
 Live upstream end-to-end calls could not be executed in the build sandbox (DNS/network unavailable). The gateway is based on publicly documented schemas; validate each provider with real credentials/network before deployment. Some filters, version fields and response shapes may need adjustment as providers evolve. Personal data is local to browser origin; export it before clearing site data. No import UI in v1.
 
 ## Tests
-`python3 -m unittest -v test_server.py` and `node --check public/app.js`. Run browser smoke checks locally (all navigation, bookmarks, event export, calculator, service-worker install, API failure messages). Tests use fixture responses; no live data asserted.
+`python3 -m unittest -v test_server.py` and `node --check public/app.js`, `node --check public/catalog.js`, `node --check public/operations.js`, and `node --check public/sw.js`. Browser smoke checks should also cover catalog records, route planning, workspace export and import, and offline reload. Unit tests use fixture responses.

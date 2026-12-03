@@ -1,4 +1,4 @@
-const SHELL='verse-shell-v1', DATA='verse-data-v1', FILES=['/','/index.html','/style.css','/app.js','/manifest.webmanifest','/icon-192.png','/icon-512.png'];
+const SHELL='verse-shell-v3', DATA='verse-data-v1', FILES=['/','/index.html','/style.css','/operations.css','/operations.js','/catalog.js','/app.js','/manifest.webmanifest','/icon-192.png','/icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(SHELL).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('verse-')&&![SHELL,DATA].includes(k)).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 function stale(x){if(!x||typeof x!=='object')return x;if('state'in x)return {...x,state:x.data?'stale':x.state,error:'Offline cached response'};return Object.fromEntries(Object.entries(x).map(([k,v])=>[k,stale(v)]))}
