@@ -42,6 +42,20 @@ def parse_market(raw):
         raise ValueError('Unexpected UEX market response')
     return payload['data']
 
+def parse_cargo_grids(value):
+    if not value:
+        return ()
+    parts = value.split(',')
+    if len(parts) > 64 or any(not re.fullmatch(r'[1-9][0-9]{0,5}:(?:[0-9]{1,4}|\?)', part) for part in parts):
+        raise ValueError('Invalid ship cargo grids')
+    grids = []
+    for part in parts:
+        capacity, max_box = part.split(':')
+        if int(capacity) > 100000:
+            raise ValueError('Invalid ship cargo grid capacity')
+        grids.append((int(capacity), None if max_box == '?' else int(max_box)))
+    return tuple(grids)
+
 def api(path,p):
     q=p.get('q','').strip()[:150]; version=p.get('version','').strip()[:100]; page=max(1,min(1000,int(p.get('page','1'))))
     params={'page[number]':page,'page[size]':24};
@@ -71,11 +85,16 @@ def api(path,p):
         if kind not in ('vehicles','items','locations','missions','commodities','blueprints','galactapedia','comm-links') or not re.fullmatch(r'[\w.-]{1,150}',ident): raise ValueError('Invalid resource')
         return get(WIKI+kind+'/'+urllib.parse.quote(ident,safe=''),{'version':version} if version else None,ttl=6*HOUR if version else HOUR)
     if path=='/api/trade':
+        origin_id, destination_id = (p.get(key, '') for key in ('originId', 'destinationId'))
+        if any(value and not re.fullmatch(r'[1-9][0-9]{0,9}', value) for value in (origin_id, destination_id)):
+            raise ValueError('Invalid terminal ID')
         options = {
             'capacity': p.get('capacity', '512'), 'budget': p.get('budget', '2000000'),
             'origin': p.get('origin', '').strip()[:100], 'destination': p.get('destination', '').strip()[:100],
             'objective': p.get('objective', 'profit'), 'max_age': int(p.get('age', '48')),
             'cost': p.get('cost', '0'), 'minutes': p.get('minutes', '0'),
+            'origin_id': origin_id, 'destination_id': destination_id,
+            'grids': parse_cargo_grids(p.get('cargoGrids', '')),
         }
         rank_routes([], **options)  # Reject invalid inputs before making a provider request.
         result = get(UEX + 'commodities_prices_all', ttl=30*MINUTE, parser=parse_market, shared=True)

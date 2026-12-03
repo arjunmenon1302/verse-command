@@ -37,6 +37,14 @@ class GatewayTests(unittest.TestCase):
    server.api('/api/economy',{'kind':'commodities_routes','id_terminal_origin':'004','id_terminal_destination':'05'})
    self.assertEqual(keyed.call_args.args[4], {'id_terminal_origin':'4','id_terminal_destination':'5'})
 
+ def test_ship_grid_parameter_is_bounded_and_validated(self):
+  self.assertEqual(server.parse_cargo_grids('6:4,8:?'), ((6,4),(8,None)))
+  with patch('server.get') as upstream:
+   for params in ({'cargoGrids':'999999:8'}, {'cargoGrids':'6:large'}, {'originId':'not-a-terminal'}):
+    with self.assertRaises(ValueError):
+     server.api('/api/trade', params)
+   upstream.assert_not_called()
+
  def test_trade_uses_public_bulk_feed_and_reuses_valid_snapshot(self):
   timestamp = 2_000_000_000
   rows = [

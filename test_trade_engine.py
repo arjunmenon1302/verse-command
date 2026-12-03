@@ -1,11 +1,28 @@
 import unittest
-from trade_engine import rank_routes
+from trade_engine import container_sizes, pack_cargo, rank_routes
 
 NOW = 2000000000
 def market(terminal, **kw):
     return dict(id_commodity=1,id_terminal=terminal,commodity_name='Fixture',terminal_name=str(terminal),date_modified=NOW-60,**kw)
 
 class TradeTests(unittest.TestCase):
+    def test_grid_space_and_terminal_box_sizes_change_ranked_load(self):
+        rows = [
+            market(1, price_buy=100, scu_buy=20, container_sizes='4,8|16', game_version='4.10'),
+            market(2, price_sell=150, scu_sell=20, container_sizes=[4, 8]),
+        ]
+        result = rank_routes(rows, 16, 2000, now=NOW, grids=((6, 4), (10, 8)))[0]
+        self.assertEqual((result['quantity'], result['containerScu'], result['profit']), (12, 4, 600))
+        self.assertEqual((result['shipFit'], result['originBuild'], result['destinationBuild']), ('reported', '4.10', None))
+        self.assertEqual(rank_routes(rows, 16, 2000, now=NOW, grids=((16, 2),)), [])
+        self.assertEqual(rank_routes(rows, 16, 2000, now=NOW, destination_id='3'), [])
+
+    def test_incomplete_grid_or_terminal_reports_do_not_claim_full_fit(self):
+        small, medium = container_sizes('4, 8'), container_sizes('16')
+        self.assertEqual(pack_cargo(8, ((8, 4),), small, medium), (0, None, 'incompatible'))
+        self.assertEqual(pack_cargo(8, ((8, None),), small, small), (8, None, 'unverified'))
+        self.assertEqual(pack_cargo(8, ((6, 4),), small, frozenset()), (4, 4, 'partial'))
+
     def test_capacity_budget_and_demand(self):
         rows=[market(1,price_buy=100,scu_buy=600),market(2,price_sell=150,scu_sell=320)]
         x=rank_routes(rows,512,20000,now=NOW,cost=1000)[0]
