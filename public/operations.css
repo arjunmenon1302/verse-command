@@ -85,3 +85,102 @@
     .waypoint-row { padding: 7px; gap: 6px; }
     .waypoint-row button { white-space: normal; }
 }
+
+#workspace-backup { scroll-margin-top: 92px; }
+.trade-workspace { container-type: inline-size; }
+.trade-header, .trade-results-heading {
+    display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px;
+    margin: 2px 0 22px;
+}
+.trade-header h1 { margin: 0 0 5px; }
+.trade-header p, .trade-results-heading p { margin: 0; color: var(--muted); }
+.trade-header a, .trade-fleet-control a, .trade-fleet-empty a { display: inline-flex; min-height: 36px; align-items: center; }
+.trade-form.panel { padding: 0; margin: 0 0 26px; }
+.trade-form [hidden] { display: none; }
+.trade-setup { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+.trade-section { padding: 20px; min-width: 0; display: grid; align-content: start; gap: 14px; }
+.trade-section + .trade-section { border-left: 1px solid var(--line); }
+.trade-section h2, .trade-results-heading h2 { margin: 0; }
+.trade-section .field, .trade-filter-fields .field { margin: 0; min-width: 0; }
+.trade-form .field input, .trade-form .field select { width: 100%; min-width: 0; min-height: 44px; }
+.trade-sources { padding: 0; margin: 0; min-width: 0; border: 0; }
+.trade-sources legend { padding: 0; margin-bottom: 7px; }
+.trade-source-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.trade-source-options label {
+    display: flex; gap: 7px; align-items: center; min-height: 44px; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: 6px; background: #0c141c; cursor: pointer;
+}
+.trade-source-options input, .trade-external input { margin: 0; accent-color: var(--cyan); }
+.trade-source-options label:has(:checked) { color: var(--cyan); border-color: var(--cyan); background: #122728; }
+.trade-source-options small { color: var(--muted); }
+.trade-form :focus-visible, .trade-route :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.trade-fleet-control, .trade-footer, .trade-terminal-actions {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+}
+.trade-fleet-control { align-items: flex-end; }
+.trade-fleet-control .field { flex: 1 1 200px; }
+.trade-fleet-control a { min-height: 44px; }
+.trade-fleet-empty { padding: 12px 14px 6px; border: 1px solid var(--line); border-radius: 7px; background: #0c141c; }
+.trade-fleet-empty p { margin: 4px 0; color: var(--muted); }
+.trade-fleet-empty div { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.trade-cargo-fields, .trade-field-grid, .trade-filter-fields {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px 12px;
+}
+.trade-search-status:not(:empty), [data-retry-ship-catalog] { margin-top: 6px; }
+.trade-ship-search { position: relative; }
+.trade-ship-suggestions {
+    position: absolute; z-index: 10; inset: calc(100% + 4px) 0 auto; max-height: min(270px, 40dvh);
+    margin: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain; list-style: none;
+    border: 1px solid var(--line); border-radius: 7px; background: #121e28; box-shadow: 0 10px 24px #0009;
+}
+.trade-ship-suggestions li {
+    display: grid; align-content: center; min-height: 44px; padding: 7px 10px; cursor: pointer;
+    border: 1px solid transparent; border-radius: 5px; overflow-wrap: anywhere;
+}
+.trade-ship-suggestions li:is(:hover, [aria-selected="true"]) { border-color: var(--cyan); background: #122728; }
+.trade-ship-suggestions small { color: var(--muted); }
+.trade-message { margin: 0; color: var(--muted); font-size: 13px; }
+.trade-message:empty { display: none; }
+.trade-ship-summary { overflow-wrap: anywhere; }
+.trade-external { display: flex; gap: 7px; align-items: center; min-height: 44px; }
+.trade-terminal-actions button, [data-retry-ship-catalog] { min-height: 38px; }
+.trade-filters, .trade-footer { border-top: 1px solid var(--line); padding: 0 20px; }
+.trade-filters summary { cursor: pointer; min-height: 44px; align-content: center; width: fit-content; }
+.trade-filters[open] summary { color: var(--cyan); }
+.trade-filter-fields { padding: 0 0 16px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.trade-footer { padding-block: 11px; justify-content: flex-end; background: #0d171f; border-radius: 0 0 9px 9px; }
+.trade-footer p { margin-right: auto; }
+.trade-footer .trade-submit { min-height: 44px; padding-inline: 22px; }
+.trade-results:empty { display: none; }
+.trade-results-heading { margin-bottom: 6px; }
+.trade-results-note { color: var(--muted); margin: 0 0 12px; }
+.trade-route-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.trade-route { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px 8px; }
+.trade-route-main { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr) minmax(0, 1.25fr) auto; align-items: center; gap: 8px 14px; }
+.trade-route h3 { margin: 0 0 4px; }
+.trade-route p { margin: 0; color: var(--muted); }
+.trade-route-path span { display: inline-block; min-width: 32px; }
+.trade-route-profit > span { display: block; color: var(--muted); font-size: 12px; }
+.trade-route-profit strong { color: var(--green); font-size: 16px; font-variant-numeric: tabular-nums; }
+.trade-route-main button { min-height: 44px; }
+.trade-route-details { margin-top: 3px; }
+.trade-route-details summary { cursor: pointer; min-height: 32px; align-content: center; width: fit-content; color: var(--cyan); }
+.trade-route-details dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; margin: 4px 0 8px; }
+.trade-route-details dt { color: var(--muted); }
+.trade-route-details dd { margin: 0; overflow-wrap: anywhere; }
+@container (max-width: 735px) {
+    .trade-setup { grid-template-columns: minmax(0, 1fr); }
+    .trade-section + .trade-section { border-left: 0; border-top: 1px solid var(--line); }
+}
+@container (max-width: 540px) {
+    .trade-section { padding: 14px; }
+    .trade-filters, .trade-footer { padding-inline: 14px; }
+    .trade-filter-fields, .trade-route-details dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .trade-route-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .trade-route-path { grid-column: 1 / -1; }
+    .trade-route-main button { grid-column: 1 / -1; justify-self: start; }
+}
+@container (max-width: 355px) {
+    .trade-field-grid { grid-template-columns: minmax(0, 1fr); }
+    .trade-submit { width: 100%; }
+}

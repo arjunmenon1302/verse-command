@@ -200,9 +200,12 @@ function tradeShipSummary(ship, includeExternal) {
     return facts.filter(Boolean).join(' · ');
 }
 
+function tradeSelectedShip(values) {
+    return workData().fleet.find(item => item.id === values.fleetId) || values.catalogShip;
+}
+
 function tradeShipConfiguration(values) {
-    const ship = workData().fleet.find(item => item.id === values.fleetId);
-    return tradeGridConfiguration(ship, Boolean(values.includeExternal));
+    return tradeGridConfiguration(tradeSelectedShip(values), Boolean(values.includeExternal));
 }
 
 function fleetSnapshotDetails(snapshot, editing = false) {
@@ -490,10 +493,10 @@ function tradeSnapshotDetails(snapshot, asText = false) {
 function haulingDraft(record, values) {
     const trade = normalizeTradeSnapshot(record);
     if (!trade) return;
-    const ship = workData().fleet.find(item => item.id === values.fleetId);
+    const ship = tradeSelectedShip(values);
     planDraft({
         name:'Haul ' + (trade.commodity || 'cargo'), location:trade.origin, activity:'Hauling',
-        ship:ship?.name || '', shipId:ship?.id || '', build:ship?.build || version,
+        ship:ship?.name || '', shipId:values.fleetId ? ship?.id || '' : '', build:ship?.build || version,
         stops:[{name:trade.origin,terminalId:trade.originId},{name:trade.destination,terminalId:trade.destinationId}],
         tasks:flightChecklists.Hauling.join('\n'), trade
     });
@@ -545,9 +548,11 @@ function renderTradePlanner() {
 
 function workBackups() {
     const review = workImport?.review;
-    return `<section class="panel work-block"><h2>Workspace backup</h2><p class="muted">Export your workspace and ship comparisons. Review conflicts before importing a backup.</p>
+    const fromTrade = new URLSearchParams(location.hash.split('?')[1]).get('section') === 'backup';
+    return `<section class="panel work-block" id="workspace-backup"><h2>Workspace backup</h2><p class="muted">Export your workspace and ship comparisons. Review conflicts before importing a backup.</p>
         <div class="actions">${workAction('backup', 'Export workspace')}
-            <label class="field">Import workspace JSON<input type="file" accept=".json,application/json" data-work-import></label></div>
+            <label class="field">Import workspace JSON<input type="file" accept=".json,application/json" data-work-import></label>
+            ${fromTrade ? '<a href="#trade">Return to Trade Intelligence</a>' : ''}</div>
         ${review ? `<form class="work-block" data-work-form="merge">
             <h3>Review import</h3><p>${review.additions} new records · ${review.conflicts.length} conflicts</p>
             ${review.conflicts.map(conflict => `<div class="work-block"><label class="field">${esc(conflict.label)}<select name="${esc(conflict.key)}">
@@ -1004,7 +1009,7 @@ function onWorkClick(event) {
 async function onWorkChange(event) {
     const input = event.target;
     const data = workData();
-    if (input.dataset.workFleetPicker !== undefined || input.name === 'includeExternal') {
+    if (input.dataset.workFleetPicker !== undefined || (input.name === 'includeExternal' && input.form?.id !== 'tradeForm')) {
         const form = input.form;
         const ship = data.fleet.find(row => row.id === form.elements.fleetId?.value);
         if (ship && form.elements.ship) form.elements.ship.value = ship.name;

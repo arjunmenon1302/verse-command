@@ -38,6 +38,16 @@ def main():
         ship = data('detail', kind='vehicles', id=titan['uuid'], version=build)
         assert ship['name'] == titan['name'] and ship['version'] == build and ship.get('cargo_grids')
 
+    catalog = get('ship-catalog')
+    assert catalog.get('state') in ('fresh', 'cached') and catalog.get('build'), 'Ship catalog index is unavailable'
+    entries = catalog.get('data') or []
+    ids = {row['id'] for row in entries}
+    assert len(ids) == len(entries) and titan['uuid'] in ids, 'Ship catalog has missing or duplicate entries'
+    assert any(row['name'] == 'Vanduul Scythe' for row in entries), 'Ship catalog did not include the last-page fixture'
+    cached = get('ship-catalog')
+    assert cached['state'] == 'cached' and cached['build'] == catalog['build'] and cached['data'] == entries
+    print(f'{len(entries)} catalog entries on {catalog["build"]}, complete index reused.')
+
     trade = get('trade', capacity=512, age=168)
     assert trade.get('data') and trade['marketRecords'] > 0
     constrained = get('trade', capacity=8, cargoGrids='6:4,2:2', age=168)

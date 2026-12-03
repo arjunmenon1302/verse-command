@@ -42,6 +42,76 @@ def parse_market(raw):
         raise ValueError('Unexpected UEX market response')
     return payload['data']
 
+SHIP_PAGE_SIZE = 50
+MAX_SHIP_PAGES = 20
+
+
+def parse_ship_catalog_page(raw):
+    payload = json.loads(raw)
+    rows = payload.get('data') if isinstance(payload, dict) else None
+    meta = payload.get('meta') if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or not isinstance(meta, dict):
+        raise ValueError('Unexpected Wiki vehicle response')
+    page, last, total = (meta.get(key) for key in ('current_page', 'last_page', 'total'))
+    if not all(type(value) is int for value in (page, last, total)) or not 1 <= page <= last <= MAX_SHIP_PAGES:
+        raise ValueError('Unexpected Wiki vehicle pagination')
+    if not 0 <= total <= MAX_SHIP_PAGES * SHIP_PAGE_SIZE or len(rows) > SHIP_PAGE_SIZE:
+        raise ValueError('Unexpected Wiki vehicle count')
+
+    ships = []
+    build = ''
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('Unexpected Wiki vehicle record')
+        ident, name, version = (row.get(key) for key in ('uuid', 'name', 'version'))
+        if not all(isinstance(value, str) and value.strip() for value in (ident, name, version)) or (build and version != build):
+            raise ValueError('Unexpected Wiki vehicle identity or build')
+        build = version
+        manufacturer = row.get('manufacturer')
+        compact = {'id': ident, 'name': name}
+        fields = {'gameName': row.get('game_name'), 'variant': row.get('class_name') or row.get('slug'),
+                  'manufacturer': manufacturer.get('name') if isinstance(manufacturer, dict) else manufacturer}
+        compact.update({key: value for key, value in fields.items() if isinstance(value, str) and value})
+        ships.append(compact)
+    return {'page': page, 'last': last, 'total': total, 'build': build, 'ships': ships}
+
+
+def ship_catalog(version):
+    unavailable = {'state': 'unavailable', 'error': 'Ship catalog unavailable', 'data': None}
+    if not version:
+        resolved = get(WIKI + 'game-versions/default', ttl=30 * MINUTE, shared=True)
+        payload = resolved.get('data')
+        build = payload.get('data') if isinstance(payload, dict) else None
+        version = build.get('code') if isinstance(build, dict) else None
+        if not isinstance(version, str) or not version:
+            return unavailable
+
+    def fetch_page(page):
+        params = {'page[number]': page, 'page[size]': SHIP_PAGE_SIZE, 'version': version}
+        return get(WIKI + 'vehicles', params, ttl=6 * HOUR, parser=parse_ship_catalog_page,
+                   shared=True, cache_variant='ship-catalog-v1')
+
+    first = fetch_page(1)
+    head = first.get('data')
+    if not head:
+        return unavailable
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        pages = [first, *pool.map(fetch_page, range(2, head['last'] + 1))]
+
+    ships = {}
+    for page, result in enumerate(pages, 1):
+        data = result.get('data')
+        if not data or data['page'] != page or any(data[key] != head[key] for key in ('build', 'last', 'total')):
+            return unavailable
+        ships.update((row['id'], row) for row in data['ships'])
+    if len(ships) != head['total']:
+        return unavailable
+
+    states = {page['state'] for page in pages}
+    state = 'stale' if 'stale' in states else 'fresh' if 'fresh' in states else 'cached'
+    return {'state': state, 'fetchedAt': min(page['fetchedAt'] for page in pages),
+            'data': list(ships.values()), 'build': head['build'] or version}
+
 def parse_cargo_grids(value):
     if not value:
         return ()
@@ -80,6 +150,8 @@ def api(path,p):
         if kind in ('comm-links','galactapedia','game-versions'): params.pop('version',None)
         if q and kind!='game-versions': params['filter[title]' if kind in ('comm-links','galactapedia') else 'filter[query]']=q
         return get(WIKI+kind,params,ttl=HOUR)
+    if path=='/api/ship-catalog':
+        return ship_catalog(version)
     if path=='/api/detail':
         kind=p.get('kind',''); ident=p.get('id','')
         if kind not in ('vehicles','items','locations','missions','commodities','blueprints','galactapedia','comm-links') or not re.fullmatch(r'[\w.-]{1,150}',ident): raise ValueError('Invalid resource')

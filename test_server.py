@@ -6,11 +6,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler
 from unittest.mock import Mock, patch
 
 import server
-from provider_cache import ProviderCache, SharedMarketCache
+from provider_cache import ProviderCache, SharedProviderCache
 class GatewayTests(unittest.TestCase):
  def test_rss(self):
   self.assertEqual(server.rss(b'<rss><channel><item><title>Test</title><link>https://example.com</link></item></channel></rss>')[0]['title'],'Test')
@@ -200,8 +201,8 @@ class ProviderCacheTests(unittest.TestCase):
         runtime = Mock()
         runtime.get.side_effect = values.get
         runtime.set.side_effect = lambda key, value, options: values.update({key: value})
-        backing = SharedMarketCache(runtime)
-        caches = [ProviderCache(shared_market=backing) for _ in range(3)]
+        backing = SharedProviderCache(runtime)
+        caches = [ProviderCache(shared_cache=backing) for _ in range(3)]
         for cache in caches:
             self.addCleanup(cache.close)
         with patch('provider_cache.time.time', return_value=1000) as clock:
@@ -220,12 +221,66 @@ class ProviderCacheTests(unittest.TestCase):
     def test_shared_cache_outage_keeps_local_provider_available(self):
         runtime = Mock()
         runtime.get.side_effect = runtime.set.side_effect = TimeoutError
-        self.cache.shared_market = SharedMarketCache(runtime)
+        self.cache.shared_cache = SharedProviderCache(runtime)
         with patch('urllib.request.urlopen', return_value=io.BytesIO(b'[]')) as upstream:
             with self.assertLogs('provider_cache', 'WARNING'):
                 self.assertEqual(self.cache.fetch(self.url, shared=True)['state'], 'fresh')
             self.assertEqual(self.cache.fetch(self.url, shared=True)['state'], 'cached')
             upstream.assert_called_once()
+
+
+class ShipCatalogTests(unittest.TestCase):
+    build = '4.10.3-LIVE.13165946'
+
+    def open_page(self, request, **kwargs):
+        url = urlsplit(request.full_url)
+        if url.path.endswith('/default'):
+            return io.BytesIO(json.dumps({'data': {'code': self.build}}).encode())
+        params = parse_qs(url.query)
+        self.assertEqual(params['version'], [self.build])
+        page = int(params['page[number]'][0])
+        payload = {'meta': {'current_page':page, 'last_page':2, 'total':2}, 'data': [{
+            'uuid': f'ship-{page}', 'name': 'Eclipse', 'version': self.build,
+            'class_name': f'AEGS_Eclipse_{page}', 'manufacturer': {'name': 'Aegis Dynamics'},
+            'cargo_grids': [{'scu': 2}],
+        }]}
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def test_assembles_pinned_pages_and_reuses_compact_shared_cache(self):
+        saved = {}
+        runtime = Mock(get=Mock(side_effect=saved.get), set=Mock(side_effect=lambda key, value, options: saved.update({key:value})))
+        backing = SharedProviderCache(runtime)
+        first = ProviderCache(shared_cache=backing)
+        cold = ProviderCache(shared_cache=backing)
+        self.addCleanup(first.close)
+        self.addCleanup(cold.close)
+        with patch('urllib.request.urlopen', side_effect=self.open_page) as upstream:
+            with patch.object(server, 'CACHE', first):
+                catalog = server.api('/api/ship-catalog', {})
+            with patch.object(server, 'CACHE', cold):
+                duplicate = server.api('/api/ship-catalog', {})
+        self.assertEqual(catalog['build'], self.build)
+        self.assertEqual(catalog['state'], 'fresh')
+        self.assertEqual(duplicate, {**catalog, 'state':'cached'})
+        self.assertEqual(upstream.call_count, 3)
+        self.assertEqual(catalog['data'], [
+            {'id':f'ship-{page}', 'name':'Eclipse', 'variant':f'AEGS_Eclipse_{page}', 'manufacturer':'Aegis Dynamics'}
+            for page in (1, 2)
+        ])
+
+    def test_fails_closed_when_a_catalog_page_is_unavailable(self):
+        cache = ProviderCache()
+        self.addCleanup(cache.close)
+
+        def missing_second_page(request, **kwargs):
+            if parse_qs(urlsplit(request.full_url).query).get('page[number]') == ['2']:
+                raise TimeoutError
+            return self.open_page(request, **kwargs)
+
+        with patch.object(server, 'CACHE', cache), patch('urllib.request.urlopen', side_effect=missing_second_page):
+            result = server.api('/api/ship-catalog', {'version':self.build})
+        self.assertEqual(result['state'], 'unavailable')
+        self.assertIsNone(result['data'])
 
 
 if __name__=='__main__':unittest.main()
