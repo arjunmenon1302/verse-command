@@ -55,12 +55,20 @@ const resources = {
     blueprints: [{uuid: blueprint.uuid, output_name: blueprint.output_name}],
 };
 const detail = {vehicles: ship, missions: mission, blueprints: blueprint};
+const shipIndex = [
+    ...Array.from({length:60}, (_, index) => ({id:`fixture-ship-${index}`,name:`Fixture Ground Vehicle ${index}`})),
+    {id:ship.uuid,name:ship.name,manufacturer:'Aegis Dynamics'},
+    {id:'renegade',name:'Avenger Titan Renegade',manufacturer:'Aegis Dynamics'},
+    {id:'eclipse',name:'Eclipse',variant:'AEGS_Eclipse',manufacturer:'Aegis Dynamics'},
+    {id:'eclipse-bis',name:'Eclipse',variant:'AEGS_Eclipse_BIS2950',manufacturer:'Aegis Dynamics'},
+];
 
 function apiPayload(url) {
     const params = url.searchParams;
     apiCalls.push(url);
     switch (url.pathname) {
         case '/api/browse': return resources[params.get('kind')] || [];
+        case '/api/ship-catalog': return shipIndex;
         case '/api/detail': {
             const record = detail[params.get('kind')];
             if (record === ship) return {...ship, version:params.get('version') || builds[0],
@@ -89,7 +97,8 @@ test.beforeAll(async () => {
         const url = new URL(request.url, 'http://localhost');
         if (url.pathname.startsWith('/api/')) {
             response.setHeader('Content-Type','application/json');
-            response.end(JSON.stringify({state:'fresh', fetchedAt:now, data:apiPayload(url), marketRecords:1}));
+            const build = url.pathname === '/api/ship-catalog' ? url.searchParams.get('version') || builds[0] : undefined;
+            response.end(JSON.stringify({state:'fresh', fetchedAt:now, data:apiPayload(url), marketRecords:1, build}));
             return;
         }
         const asset = path.join(root, url.pathname === '/' ? 'index.html' : url.pathname);
@@ -275,10 +284,13 @@ test('Trade Intelligence sends the selected grids and saves the same route snaps
         }]}));
     },{build:builds[0]});
     await page.goto(origin + '/#trade');
+    await expect(page.getByRole('radio',{name:'My fleet (1)'})).toBeChecked();
+    await expect(page.getByLabel('Fleet ship')).toBeVisible();
+    await expect(page.getByRole('combobox',{name:'Search ships'})).toBeHidden();
     await page.getByRole('button',{name:'Load terminals',exact:true}).click();
     await expect(page.locator('#bulkTradeOrigins option')).toHaveCount(2);
     await page.getByLabel('Buy terminal',{exact:true}).fill('HDMS-Norgaard [#1]');
-    await page.getByLabel('Saved fleet ship').selectOption('ship');
+    await page.getByLabel('Fleet ship').selectOption('ship');
     await expect(page.getByLabel('Cargo capacity (SCU)',{exact:true})).toHaveValue('6');
     await page.getByRole('button',{name:'Find trades'}).click();
     await expect.poll(()=>apiCalls.some(url=>url.pathname==='/api/trade' &&
@@ -289,4 +301,100 @@ test('Trade Intelligence sends the selected grids and saves the same route snaps
     await page.getByText('Trade estimate and source',{exact:true}).click();
     await expect(page.getByText('Cargo configuration · 4 SCU boxes · reported fit')).toBeVisible();
     await expect(page.getByText('Buy · HDMS-Norgaard [#1]',{exact:true})).toBeVisible();
+});
+
+test('Trade Intelligence uses a catalog ship without adding it to the fleet', async ({page}) => {
+    await page.goto(origin + '/#trade');
+    await expect(page.getByText('No fleet ships in this workspace')).toBeVisible();
+    const callsBeforeSearch = apiCalls.length;
+    await page.getByRole('radio',{name:'Ship catalog',exact:true}).check();
+    const search = page.getByRole('combobox',{name:'Search ships'});
+    const capacity = page.getByLabel('Cargo capacity (SCU)',{exact:true});
+    await search.fill('Unmatched');
+    await expect(page.getByText('No matching ships.')).toBeVisible();
+    await search.fill('Eclipse');
+    await expect(page.getByRole('option',{name:/AEGS_Eclipse_BIS2950/})).toBeVisible();
+    await search.fill('Avnger Titan');
+    await expect(page.getByRole('option').first()).toHaveText('Avenger Titan Aegis Dynamics');
+    await search.press('ArrowDown');
+    await expect(search).toHaveAttribute('aria-activedescendant','tradeShipSuggestions-0');
+    await search.press('Enter');
+    await expect(search).toHaveValue('Avenger Titan');
+    await expect(capacity).toHaveValue('6');
+    const lookup = apiCalls.slice(callsBeforeSearch).filter(url => ['/api/browse','/api/ship-catalog','/api/detail'].includes(url.pathname));
+    expect(lookup.map(url => url.pathname)).toEqual(['/api/ship-catalog','/api/detail']);
+    expect(lookup[1].searchParams.get('version')).toBe(builds[0]);
+    await page.getByLabel('Include external grids').check();
+    await expect(capacity).toHaveValue('8');
+    const ranked = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/trade' && url.searchParams.get('capacity') === '8' &&
+            url.searchParams.get('cargoGrids') === '6:4,2:2';
+    });
+    await page.getByRole('button',{name:'Find trades'}).click();
+    expect((await ranked).ok()).toBe(true);
+    await page.reload();
+    await expect(search).toHaveValue('Avenger Titan');
+    await expect(capacity).toHaveValue('8');
+    await expect(page.getByLabel('Include external grids')).toBeChecked();
+    await page.getByRole('radio',{name:'Manual capacity',exact:true}).check();
+    await expect(page.getByText('Inputs changed. Run the search to update routes.')).toBeVisible();
+    await page.getByRole('radio',{name:'Ship catalog',exact:true}).check();
+    await expect(search).toHaveValue('Avenger Titan');
+    await expect(capacity).toHaveValue('8');
+    await search.fill('Eclipse');
+    await search.press('ArrowDown');
+    await search.press('Escape');
+    await expect(search).toHaveValue('Avenger Titan');
+    await expect(capacity).toHaveValue('8');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole('button',{name:'Use route',exact:true}).click();
+    await expect(page.getByLabel('Ship',{exact:true})).toHaveValue('Avenger Titan');
+    await expect(page.getByLabel('Game build',{exact:true})).toHaveValue(builds[0]);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('vc-operations-v1') || '{}').fleet || [])).toEqual([]);
+});
+
+test.describe('Trade Intelligence on a touch screen', () => {
+    test.use({hasTouch:true});
+
+    test('reopens cached typeahead suggestions offline after selecting a typo match', async ({page, context}) => {
+        await page.goto(origin + '/#trade');
+        await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+        await page.getByRole('radio',{name:'Ship catalog',exact:true}).check();
+        const search = page.getByRole('combobox',{name:'Search ships'});
+        await search.fill('Avnger Titan');
+        await page.getByRole('option',{name:'Avenger Titan Aegis Dynamics',exact:true}).tap();
+        await expect(page.getByLabel('Cargo capacity (SCU)')).toHaveValue('6');
+        await page.getByRole('button',{name:'Find trades'}).click();
+        await expect(page.getByRole('heading',{name:'Ranked routes'})).toBeVisible();
+        offline = true;
+        await context.setOffline(true);
+        await page.reload();
+        await expect(search).toHaveValue('Avenger Titan');
+        await search.fill('Eclips');
+        await expect(page.getByRole('option',{name:/AEGS_Eclipse_BIS2950/})).toBeVisible();
+        await expect(page.getByText(/Cached catalog/)).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    });
+});
+
+test('Trade Intelligence opens workspace import and uses the imported fleet', async ({page}) => {
+    await page.goto(origin + '/#trade');
+    await expect(page.getByRole('radio',{name:'My fleet (0)'})).toBeChecked();
+    await expect(page.getByRole('button',{name:'Find trades'})).toBeDisabled();
+    await page.getByRole('link',{name:'Import workspace',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Workspace backup'})).toBeInViewport();
+    const backup = {format:'verse-command-workspace',version:2,data:{plans:[],jobs:[],recipes:[],standings:[],fleet:[{
+        id:'other-origin-ship',name:'Imported Titan',capacity:'8',build:builds[0]
+    }]}};
+    await page.getByLabel('Import workspace JSON').setInputFiles({
+        name:'workspace.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))
+    });
+    await page.getByRole('button',{name:'Merge workspace'}).click();
+    await page.getByRole('link',{name:'Return to Trade Intelligence'}).click();
+    await expect(page.getByRole('radio',{name:'My fleet (1)'})).toBeChecked();
+    await page.getByLabel('Fleet ship').selectOption('other-origin-ship');
+    await expect(page.getByLabel('Cargo capacity (SCU)')).toHaveValue('8');
+    await page.getByRole('radio',{name:'Manual capacity',exact:true}).check();
+    await expect(page.getByLabel('Cargo capacity (SCU)')).toHaveValue('512');
 });

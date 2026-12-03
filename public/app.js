@@ -60,51 +60,15 @@ async function loadDash(){
 function tiles(){return `<div class="tiles">${[['database','⬡','Explore game data','Ships, gear, locations, missions'],['knowledge','▧','Field manual','Guides, survival and troubleshooting'],['economy','↗','Trade terminal','Commodity intelligence and prices'],['tools','⌘','Pilot utilities','Profit, cargo and time calculators'],['events','◷','Event watch','Announcements and personal calendar'],['saved','☆','Flight preparation','Bookmarks and session checklist']].map(([r,i,h,p])=>`<a class="tile" href="#${r}"><span class="symbol">${i}</span><h3>${h}</h3><p>${p}</p></a>`).join('')}</div>`}
 function overview(d){let ver=dataObj(d?.version);let v=typeof ver==='string'?ver:ver?.code||ver?.version||ver?.name||'Unknown';let s=dataObj(d?.status);let status=s?.summaryStatus||s?.status||'Unknown';if(typeof status==='object')status=status.description||'Unknown';let n=newsRecords(d);return `<div class="hero"><div class="eyebrow">● FLIGHT OPERATIONS / PERSONAL DASHBOARD</div><h1>Welcome to the ’verse.</h1><p>One command center for your next session. Check the universe, plan your run and keep what matters within reach.</p><div class="actions"><button class="primary" data-go="operations">Plan a session →</button><button data-go="database">Explore game data</button></div></div><div class="stats"><div class="stat"><div class="meta">RSI service status</div><strong>${esc(status)}</strong><small>${state(d?.status)} · <a href="https://status.robertsspaceindustries.com/" target="_blank" rel="noopener">Official status</a></small></div><div class="stat"><div class="meta">Wiki default build</div><strong>${esc(v)}</strong><small>${state(d?.version)}</small></div><div class="stat"><div class="meta">Personal intel</div><strong>${saved.length} saved</strong><small>${Object.values(checks).filter(Boolean).length}/${defaults.length} flight checks</small></div></div>${section('Mission control')}${tiles()}<div class="layout"><div>${section('Latest transmissions','#news')}${n.length?renderRows(n.slice(0,5)):failure(d?.news)}${!n.length?'<p class="muted" style="margin-top:10px"><a href="https://robertsspaceindustries.com/en/comm-link" target="_blank" rel="noopener">Read official Comm-Link →</a></p>':''}</div><div>${section('Pilot brief','#knowledge')}${renderRows(guides.slice(0,3).map(guideRecord))}</div></div>`}
 function guideRecord(g){return {key:'guide:'+g[0],title:g[2],category:g[1],summary:g[3],url:g[4],meta:g[0]+' · General guidance; verify patch details'}}
-const tradeDefaults={capacity:'512',budget:'2000000',origin:'',destination:'',objective:'profit',age:'48',cost:'0',minutes:'0'};
-
-function tradeForm(prefs){
-    const terminals = workTradeCatalogs?.terminals || [];
-    return title('Trade intelligence','Compare published UEX prices and forecast sell demand.')+
-        `<form id="tradeForm" class="panel work-form">
-            <label class="field">Cargo capacity (SCU)<input name="capacity" type="number" min="1" max="100000" required value="${esc(prefs.capacity)}"></label>
-            <label class="field">Available capital (aUEC)<input name="budget" type="number" min="1" max="1000000000000" required value="${esc(prefs.budget)}"></label>
-            ${tradeSelector('origin', 'Buy terminal', prefs.origin, 'bulkTradeOrigins', terminals, 'Name, partial name, or terminal ID')}
-            ${tradeSelector('destination', 'Sell terminal', prefs.destination, 'bulkTradeDestinations', terminals, 'Name, partial name, or terminal ID')}
-            ${tradeShipControls(prefs, workData().fleet)}
-            <label class="field">Rank by<select name="objective">${[['profit','Net profit'],['roi','ROI'],['hour','Profit per hour']].map(([key,label])=>`<option value="${key}" ${prefs.objective===key?'selected':''}>${label}</option>`).join('')}</select></label>
-            <label class="field">Maximum report age<select name="age">${[6,12,24,48,72,168].map(age=>`<option value="${age}" ${Number(prefs.age)===age?'selected':''}>${age} hours</option>`).join('')}</select></label>
-            <label class="field">Estimated trip costs (aUEC)<input name="cost" type="number" min="0" max="1000000000000" step="0.01" value="${esc(prefs.cost)}"></label>
-            <label class="field">Estimated trip minutes<input name="minutes" type="number" min="0" step="1" value="${esc(prefs.minutes)}"></label>
-            <div class="work-wide actions"><button class="primary">Find trades</button><button type="button" data-work-action="trade-catalogs">Load terminals</button><a href="#operations?tab=trade">Open route planner</a></div><p class="work-wide muted" id="tradeCatalogMessage">${esc(workTradeCatalogs?.message)}</p>
-        </form>`;
-}
-
-function tradeResults(response,prefs){
-    workBulkTradeRows=[];
-    if(!Array.isArray(response.data))return failure(response);
-    const now=Date.now()/1000;
-    const cutoff=now-Number(prefs.age)*3600;
-    const records=response.data.filter(record=>record.reportedAt>=cutoff&&record.reportedAt<=now+60);
-    workBulkTradeRows=records.map(record=>({...record,source:'UEX bulk market report',state:response.state,fees:workNumber(prefs.cost),tripMinutes:workspaceEstimate(prefs.minutes)}));
-    workBulkTradeValues=prefs;
-    const status=`<div class="filters">${state(response)}${response.error?`<span class="muted">${esc(response.error)}</span>`:''}</div>`;
-    if(!records.length)return status+'<div class="empty">No profitable routes match these inputs and the report age limit.</div>';
-
-    const headings=['Commodity and terminals','Cargo and pricing','Net profit','ROI','aUEC/hr','Oldest report','Plan'];
-    return status+`<p class="muted">Evaluated ${fmt(response.marketRecords)} market reports. Confirm stock, demand and route conditions in game. Hourly estimates use the same entered trip time for each route.</p>
-        <div class="panel table-wrap"><table>
-            <thead><tr>${headings.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
-            <tbody>${records.map((record,index)=>`<tr>
-                <th scope="row">${esc(record.commodity)}<br><small>Buy at ${esc(record.origin)}<br>Sell at ${esc(record.destination)}</small></th>
-                <td>${fmt(record.quantity)} SCU<br><small>Buy ${fmt(record.buy)} · Sell ${fmt(record.sell)} aUEC / SCU<br>${esc(cargoFitText(record))}<br>Goods cost ${fmt(record.investment)} aUEC</small></td>
-                <td>${fmt(record.profit)} aUEC</td><td>${fmt(record.roi)}%</td><td>${fmt(record.hourly)}</td><td>${esc(date(record.reportedAt))}</td><td>${workAction('plan-bulk-trade','Use route','',index)}</td>
-            </tr>`).join('')}</tbody>
-        </table></div>`;
-}
-
 let databaseHash='';
 async function render(){const t=++token;route=location.hash.slice(1).split('?')[0]||'overview';if(!nav.some(n=>n[0]===route)&&route!=='search')route='overview';$('nav').innerHTML=nav.map(([r,i,h])=>`<a href="#${r}" class="${route===r?'active':''}"><span>${i}</span>${h}</a>`).join('');$('crumb').textContent=nav.find(x=>x[0]===route)?.[2].toUpperCase()||'SEARCH';$('network').textContent=navigator.onLine?'● NETWORK ONLINE':'○ OFFLINE';const c=$('content');let html='';
-if(route==='operations'){c.innerHTML=renderOperations();return}
+if(route==='operations'){
+    c.innerHTML=renderOperations();
+    if(new URLSearchParams(location.hash.split('?')[1]).get('section')==='backup')requestAnimationFrame(()=>{
+        if(t===token)$('workspace-backup')?.scrollIntoView({block:'start'});
+    });
+    return;
+}
 if(route==='compare'){c.innerHTML=renderShipComparison();return}
 if(route==='database'&&databaseHash!==location.hash){
     const params=new URLSearchParams(location.hash.split('?')[1]);
@@ -118,29 +82,7 @@ if(route==='news'||route==='events'){c.innerHTML=title(route==='news'?'News & up
 if(route==='database'){let base=title('Game database','Browse extracted game records; select an explicit version in settings if needed.')+`<form id="dbForm" class="filters"><select id="dbKind" aria-label="Resource type">${Object.entries(kindNames).map(([k,v])=>`<option value="${k}" ${dbKind===k?'selected':''}>${v}</option>`).join('')}</select><input id="dbQuery" placeholder="Filter this resource" value="${esc(dbQuery)}"><button class="primary">Search</button></form><div class="meta">VERSION: ${esc(version||'Provider default')} · PAGE ${dbPage}</div>`;c.innerHTML=base+'<div class="empty loading">Retrieving records…</div>';let e=await api('browse',{kind:dbKind,q:dbQuery,page:dbPage,version});let records=listData(e).map(x=>normalize(x,dbKind));html=base+`<div class="filters">${state(e)}</div>`+(e.data?renderRows(records):failure(e))+`<div class="page-actions">${button('← Previous',`data-page="-1" ${dbPage===1?'disabled':''}`)}${button('Next →',`data-page="1" ${records.length<24?'disabled':''}`)}</div>`}
 if(route==='search'){let q=new URLSearchParams(location.hash.split('?')[1]).get('q')||'';let base=title('Universal search',`Results for “${q}” · game files, wiki articles and local guides.`);c.innerHTML=base+'<div class="empty loading">Searching…</div>';let d=await api('search',{q,version});let game=listData(d.game).flatMap(x=>Array.isArray(x.results)?x.results.map(y=>normalize(y,x.type)):Array.isArray(x.items)?x.items.map(y=>normalize(y,x.type)):[normalize(x)]);let wiki=(d.wiki?.data?.query?.search||[]).map(x=>({title:x.title,category:'Wiki article',summary:x.snippet,url:'https://starcitizen.tools/'+encodeURIComponent(x.title.replaceAll(' ','_'))}));html=base+section('Game data')+state(d.game)+(game.length?renderRows(game):failure(d.game))+section('Wiki articles')+state(d.wiki)+(wiki.length?renderRows(wiki):failure(d.wiki))+section('Field manual')+renderRows(guides.filter(g=>g.join(' ').toLowerCase().includes(q.toLowerCase())).map(guideRecord))}
 if(route==='knowledge'){html=title('Field manual','Practical, patch-agnostic guidance and verified source links.')+`<div class="filters">${['All',...new Set(guides.map(g=>g[1]))].map(x=>button(x,`data-guide="${x}" class="${guideFilter===x?'selected':''}"`)).join('')}</div>`+renderRows(guides.filter(g=>guideFilter==='All'||g[1]===guideFilter).map(guideRecord))+section('Specialist resources')+renderRows(sources.slice(7).map(s=>({title:s[0],summary:s[1],url:s[2],category:s[3]})))}
-if(route==='trade'){
-    const prefs={...tradeDefaults,...read('vc-trade',{})};
-    c.innerHTML=tradeForm(prefs)+'<div id="tradeResults" aria-busy="true"><div class="empty loading">Ranking UEX market data…</div></div>';
-    const {fleetId, includeExternal, ...query}=prefs;
-    const config=tradeShipConfiguration(prefs);
-    if(config.capacity===0){
-        $('tradeResults').textContent='No eligible internal cargo grids. Include external grids or choose another ship.';
-        $('tradeResults').removeAttribute('aria-busy');
-        return;
-    }
-    if(config.capacity!=null)query.capacity=String(Math.min(Number(query.capacity),config.capacity));
-    if(config.grids.length)query.cargoGrids=config.grids.map(grid=>grid.capacity+':'+(grid.maxBox==null?'?':Math.floor(grid.maxBox))).join(',');
-    for(const terminal of ['origin','destination']){
-        const id=resolveTradeOption(query[terminal],workTradeCatalogs?.terminals);
-        if(id){query[terminal]='';query[terminal+'Id']=id}
-    }
-    const response=await api('trade',query);
-    if(t===token){
-        $('tradeResults').innerHTML=tradeResults(response,prefs);
-        $('tradeResults').removeAttribute('aria-busy');
-    }
-    return;
-}
+if(route==='trade'){await renderTrade(c,t);return}
 if(route==='economy'){let base=title('Trade & economy','Crowdsourced UEX data. Verify stock, demand and timestamps in game.')+`<form id="ecoForm" class="filters"><select name="kind">${[['commodities','Commodities'],['commodities_prices','Terminal prices'],['terminals','Terminals'],['commodities_routes','Trade routes'],['items','Items']].map(([k,v])=>`<option value="${k}" ${ecoKind===k?'selected':''}>${v}</option>`).join('')}</select><input name="id_commodity" placeholder="Commodity ID (optional)" inputmode="numeric" value="${esc(read('vc-eco',{}).id_commodity||'')}"><input name="id_terminal" placeholder="Terminal ID (optional)" inputmode="numeric" value="${esc(read('vc-eco',{}).id_terminal||'')}"><button class="primary">Load data</button></form>`;c.innerHTML=base+'<div class="empty loading">Contacting UEX…</div>';let e=await api('economy',{kind:ecoKind,...read('vc-eco',{})});let a=listData(e);html=base+state(e)+(a.length?`<div class="panel table-wrap"><table><thead><tr>${['ID','Name / commodity','Location / terminal','Buy / SCU','Sell / SCU','Updated'].map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${a.slice(0,500).map(x=>`<tr><td>${esc(x.id||x.id_commodity||'—')}</td><td>${esc(x.name||x.commodity_name||x.item_name||'—')}</td><td>${esc(x.terminal_name||x.displayname||x.space_station_name||x.terminal_name_origin||'—')}</td><td>${fmt(x.price_buy??x.price_buy_avg)}</td><td>${fmt(x.price_sell??x.price_sell_avg)}</td><td>${esc(date(x.date_modified||x.date_added))}</td></tr>`).join('')}</tbody></table></div><p class="muted">Showing ${Math.min(500,a.length)} of ${a.length} records. Prices in aUEC where applicable; missing fields are not zero.</p>`:failure(e))+section('Plan a cargo run','#tools','Open calculator')+'<p class="muted">Enter the prices you actually see in the game. <a href="https://uexcorp.space/" target="_blank" rel="noopener">UEX trade portal →</a></p>'}
 if(route==='tools'){html=title('Pilot utilities','Local calculators — no API key required.')+`<div class="grid2"><div class="panel"><h2>Cargo profit calculator</h2>${[['capacity','Capacity (SCU)',64],['buy','Buy price / SCU',100],['sell','Sell price / SCU',120],['budget','Available budget (aUEC)',10000],['fees','Fees and expenses (aUEC)',0]].map(([i,h,v])=>`<label class="field">${h}<input type="number" min="0" step="any" id="${i}" value="${v}"></label>`).join('')}<div class="meta">Estimated net profit</div><div class="result" id="profit"></div><p class="muted" id="profitInfo"></p></div><div class="panel"><h2>Session planner</h2><label class="field">Target aUEC<input id="target" type="number" min="0" value="500000"></label><label class="field">Estimated aUEC per hour<input id="rate" type="number" min="0" value="100000"></label><div class="meta">Estimated play time</div><div class="result" id="hours"></div><p class="muted">Planning estimate; excludes downtime, losses and patch changes.</p><div class="section-head"><h2>UTC conversion</h2></div><label class="field">Published UTC date and time<input id="utc" type="datetime-local"></label><div id="localTime" class="muted">Select a UTC time.</div></div></div>`}
 if(route==='development'){let base=title('Development tracker','RSI roadmap and other public development data via the unofficial API.')+`<form id="devForm" class="filters"><select name="kind">${[['roadmap/release','Release view'],['versions','Versions'],['ships','Ship matrix'],['starmap/star-systems','Star systems'],['progress-tracker/deliverables','Deliverables']].map(([k,v])=>`<option value="${k}" ${devKind===k?'selected':''}>${v}</option>`).join('')}</select><button>Load</button></form>`;c.innerHTML=base+'<div class="empty loading">Loading development data…</div>';let e=await api('development',{kind:devKind});let d=dataObj(e);html=base+state(e)+(d?`<div class="panel"><pre>${esc(JSON.stringify(d,null,2).slice(0,90000))}</pre></div>`:failure(e))+`<p><a href="https://robertsspaceindustries.com/en/roadmap" target="_blank" rel="noopener">Official roadmap →</a></p>`}
@@ -163,13 +105,5 @@ $('content').addEventListener('click',async e=>{let b=e.target.closest('button')
     const response=await api('detail',{kind:record.kind,id:record.id,version});
     if(dialog.open&&dialog.catalogRequest===request)$('detailBody').innerHTML=renderCatalogDetail(record,response);
 }if(d.news){newsFilter=d.news;render()}if(d.guide){guideFilter=d.guide;render()}if(d.page){dbPage=Math.max(1,dbPage+Number(d.page));render()}if(d.ics){let ev=events.find(x=>x.id===d.ics);if(ev)download('verse-event.ics',ics(ev),'text/calendar')}if(d.eventRemove){events=events.filter(x=>x.id!==d.eventRemove);write('vc-events',events);render()}if(b.id==='resetChecks'){checks={};write('vc-checks',checks);render()}if(b.id==='export')download('verse-command-personal.json',JSON.stringify({saved,checks,notes,events,version},null,2),'application/json')});
-$('content').addEventListener('submit',e=>{e.preventDefault();let f=e.target, data=Object.fromEntries(new FormData(f));if(f.id==='dbForm'){dbKind=$('dbKind').value;dbQuery=$('dbQuery').value;dbPage=1;render()}if(f.id==='tradeForm'){
-    if(data.objective==='hour'&&!(Number(data.minutes)>0)){
-        toast('Enter trip minutes to rank by hourly profit');
-        f.elements.minutes.focus();
-        return;
-    }
-    write('vc-trade',data);
-    render();
-}if(f.id==='ecoForm'){ecoKind=data.kind;delete data.kind;write('vc-eco',data);render()}if(f.id==='devForm'){devKind=data.kind;render()}if(f.id==='versionForm'){version=data.version.trim();write('vc-version',version);toast('Version saved');render()}if(f.id==='eventForm'){if(new Date(data.end)<=new Date(data.start)){toast('End must be after start');return}events.push({...data,start:new Date(data.start).toISOString(),end:new Date(data.end).toISOString(),id:globalThis.crypto?.randomUUID?.()||String(Date.now())});write('vc-events',events);render()}});
+$('content').addEventListener('submit',e=>{e.preventDefault();let f=e.target, data=Object.fromEntries(new FormData(f));if(f.id==='dbForm'){dbKind=$('dbKind').value;dbQuery=$('dbQuery').value;dbPage=1;render()}if(f.id==='ecoForm'){ecoKind=data.kind;delete data.kind;write('vc-eco',data);render()}if(f.id==='devForm'){devKind=data.kind;render()}if(f.id==='versionForm'){version=data.version.trim();write('vc-version',version);toast('Version saved');render()}if(f.id==='eventForm'){if(new Date(data.end)<=new Date(data.start)){toast('End must be after start');return}events.push({...data,start:new Date(data.start).toISOString(),end:new Date(data.end).toISOString(),id:globalThis.crypto?.randomUUID?.()||String(Date.now())});write('vc-events',events);render()}});
 $('content').addEventListener('change',e=>{if(e.target.dataset.check!==undefined){checks[e.target.dataset.check]=e.target.checked;write('vc-checks',checks);e.target.closest('label').classList.toggle('done',e.target.checked)}});$('content').addEventListener('input',e=>{if(e.target.id==='notes'){notes=e.target.value;write('vc-notes',notes)}if(route==='tools')calc()});window.addEventListener('online',()=>{dash=null;render()});window.addEventListener('offline',render);if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});initOperations();initCatalog();render();

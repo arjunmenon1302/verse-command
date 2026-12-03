@@ -109,6 +109,13 @@ function installedEquipment(port) {
     return /placeholder/i.test(name) ? '' : name;
 }
 
+function vehicleCargoGrids(row) {
+    return Array.isArray(row.cargo_grids) ? row.cargo_grids.filter(Boolean).map(grid => ({
+        length:grid.length, width:grid.width, height:grid.height, scu:grid.scu,
+        maxBox:grid.max_scu_box, external:!!grid.external
+    })) : [];
+}
+
 function captureFleetSnapshot(entry, row, build, offers) {
     return normalizeFleetSnapshot({
         id:entry.id, build,
@@ -117,9 +124,7 @@ function captureFleetSnapshot(entry, row, build, offers) {
             min:port.sizes?.min, max:port.sizes?.max,
             compatible:Array.isArray(port.compatible_types) ? port.compatible_types.filter(Boolean).map(entry=>({type:entry.type,subtypes:entry.sub_types})) : []
         })),
-        grids:Array.isArray(row.cargo_grids) ? row.cargo_grids.filter(Boolean).map(grid=>({
-            length:grid.length, width:grid.width, height:grid.height, scu:grid.scu, maxBox:grid.max_scu_box, external:!!grid.external
-        })) : [],
+        grids:vehicleCargoGrids(row),
         offers:offers.map(offer=>({terminal:offer.terminal_name,mode:offer.mode,build:offer.game_version,date:offer.date_updated,amount:offer.amount}))
     });
 }

@@ -55,8 +55,8 @@ def rate_limit_retry_at(value, now):
     return now + RATE_LIMIT_RETRY_SECONDS
 
 
-class SharedMarketCache:
-    """Store the public snapshot and its retry window in Vercel Runtime Cache."""
+class SharedProviderCache:
+    """Store public responses and retry windows in Vercel Runtime Cache."""
 
     def __init__(self, runtime):
         self.runtime = runtime
@@ -67,7 +67,7 @@ class SharedMarketCache:
         old = None
         if snapshot is not None:
             fetched_at, body = snapshot
-            if math.isfinite(fetched_at) and isinstance(json.loads(body), list):
+            if math.isfinite(fetched_at) and isinstance(json.loads(body), (list, dict)):
                 old = (fetched_at, body.encode(), 0, None)
         return old, retry if retry is not None else (0, None)
 
@@ -82,10 +82,10 @@ class SharedMarketCache:
 
 
 class ProviderCache:
-    def __init__(self, path=None, shared_market=None):
+    def __init__(self, path=None, shared_cache=None):
         self.lock = threading.Lock()
         self.inflight = {}
-        self.shared_market = shared_market
+        self.shared_cache = shared_cache
         self.db = None
         if path is not None:
             try:
@@ -116,10 +116,10 @@ class ProviderCache:
         self.db.close()
         self.db = self.open_database(':memory:')
 
-    def fetch(self, url, headers=None, ttl=300, parser=json.loads, shared=False):
+    def fetch(self, url, headers=None, ttl=300, parser=json.loads, shared=False, cache_variant=None):
         headers = headers or {}
         identity = sorted((name.lower(), value) for name, value in headers.items())
-        key = fingerprint(url, identity)
+        key = fingerprint(url, identity, cache_variant) if cache_variant else fingerprint(url, identity)
         scope = fingerprint(urllib.parse.urlsplit(url).netloc, identity)
         with self.lock:
             try:
@@ -147,7 +147,7 @@ class ProviderCache:
             return pending.result()
 
         try:
-            backing = self.shared_market if shared else None
+            backing = self.shared_cache if shared else None
             result = None
             if backing:
                 old, result = self.lookup_shared(backing, key, ttl, old)
@@ -178,7 +178,7 @@ class ProviderCache:
                 self.store(key, fetched_at, body, retry_at, error)
                 return old, result
         except Exception:
-            LOG.warning('Shared market cache read failed.')
+            LOG.warning('Shared provider cache read failed.')
         return old, None
 
     def lookup(self, key, scope):
@@ -244,7 +244,7 @@ class ProviderCache:
             try:
                 backing.save(key, fetched_at, body, retry_at, error)
             except Exception:
-                LOG.warning('Shared market cache write failed.')
+                LOG.warning('Shared provider cache write failed.')
 
     def store(self, key, fetched_at, body, retry_at=0, error=None, cooldown=None):
         entry = key, fetched_at, body, retry_at, error
